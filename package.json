@@ -1,0 +1,36 @@
+{
+  "name": "impactlayer",
+  "version": "1.0.0",
+  "description": "Blockchain marketplace for verifiable child development outcomes",
+  "scripts": {
+    "compile": "hardhat compile",
+    "test": "hardhat test",
+    "deploy:local": "hardhat run scripts/deploy-all.ts --network localhost",
+    "deploy:sepolia": "hardhat run scripts/deploy-all.ts --network sepolia",
+    "deploy:mumbai": "hardhat run scripts/deploy-all.ts --network mumbai",
+    "deploy:base-sepolia": "hardhat run scripts/deploy-all.ts --network baseSepolia",
+    "deploy:polygon": "hardhat run scripts/deploy-all.ts --network polygon",
+    "deploy:base": "hardhat run scripts/deploy-all.ts --network base",
+    "dev": "cd frontend && npm run dev",
+    "build": "cd frontend && npm run build",
+    "install:all": "npm install && cd frontend && npm install && cd ../contracts && npm install"
+  },
+  "keywords": [
+    "blockchain",
+    "social-impact",
+    "outcome-financing",
+    "ethereum"
+  ],
+  "author": "ImpactLayer",
+  "license": "MIT",
+  "devDependencies": {
+    "@nomicfoundation/hardhat-toolbox": "^4.0.0",
+    "@types/node": "^20.0.0",
+    "hardhat": "^2.19.0",
+    "typescript": "^5.3.0"
+  },
+  "dependencies": {
+    "@openzeppelin/contracts": "^4.9.6",
+    "dotenv": "^16.3.0"
+  }
+}

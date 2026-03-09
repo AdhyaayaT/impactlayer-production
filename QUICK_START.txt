@@ -1,0 +1,43 @@
+╔══════════════════════════════════════════════════════════════╗
+║           IMPACTLAYER - QUICK START GUIDE                    ║
+╚══════════════════════════════════════════════════════════════╝
+
+1️⃣  START HARDHAT (Terminal 1)
+   cd /Users/ayoshiss/impactlayer
+   npx hardhat node
+   (Keep this running!)
+
+2️⃣  IMPORT ADMIN TO METAMASK
+   Private Key: 0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80
+   
+   MetaMask → Account Icon → Import Account → Paste Key → Import
+   
+   Add Network:
+   - Name: Hardhat Local
+   - RPC: http://127.0.0.1:8545
+   - Chain ID: 1337
+   - Currency: ETH
+
+3️⃣  OPEN APP
+   http://localhost:3000
+   
+   You're now Admin! ✅
+
+═══════════════════════════════════════════════════════════════
+
+ADMIN ACCOUNT (Copy & Paste)
+───────────────────────────────────────────────────────────────
+Address: 0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266
+Private Key: 0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80
+
+═══════════════════════════════════════════════════════════════
+
+QUICK COMMANDS
+───────────────────────────────────────────────────────────────
+Check if Hardhat running: lsof -ti:8545 && echo "✅" || echo "❌"
+Deploy contracts: npm run deploy:local
+Setup test accounts: npx hardhat run scripts/setup-local.ts --network localhost
+
+═══════════════════════════════════════════════════════════════
+
+For more help, see: START_HERE.md or HARDHAT_CHEAT_SHEET.md

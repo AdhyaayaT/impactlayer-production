@@ -1,0 +1,22 @@
+Teacher Wallet - Copy This Exactly
+
+Address:
+0x70997970C51812dc3A010C7d01b50e0d17dc79C8
+
+Private Key (copy exactly, no spaces - 66 characters total):
+0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d
+
+Instructions:
+1. Select the private key above (starting with 0x)
+2. Copy it (Ctrl+C or Cmd+C)
+3. Open MetaMask
+4. Click account icon → Import Account
+5. Select "Private Key" tab
+6. Paste the private key
+7. Click Import
+
+If it still says invalid:
+- Make sure you copied the ENTIRE key (66 characters including 0x)
+- Try typing it manually
+- Check for hidden characters (paste into a text editor first)
+- Update MetaMask to latest version
