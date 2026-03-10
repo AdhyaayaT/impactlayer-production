@@ -7,8 +7,8 @@ import { ImpactCreditUSDCABI } from '../lib/contracts'
 import ProgramCard from '../components/ProgramCard'
 import DashboardStats from '../components/DashboardStats'
 import CreditPurchaseModal from '../components/CreditPurchaseModal'
+import ProgramDetailModal from '../components/ProgramDetailModal'
 import NetworkChecker from '../components/NetworkChecker'
-import Header from '../components/Header'
 import Link from 'next/link'
 import { defineChain } from 'viem'
 
@@ -34,6 +34,7 @@ const USDC_DECIMALS = 6
 export default function Home() {
   const { address, isConnected } = useAccount()
   const [selectedProgram, setSelectedProgram] = useState<number | null>(null)
+  const [viewDetailsProgram, setViewDetailsProgram] = useState<any | null>(null)
   const [programs, setPrograms] = useState<any[]>([])
 
   // Fetch all programs from the contract
@@ -111,10 +112,7 @@ export default function Home() {
   }, [IMPACT_CREDIT_ADDRESS])
 
   return (
-    <main className="min-h-screen bg-gradient-to-br from-blue-50 to-indigo-100">
-      {/* Header */}
-      <Header />
-
+    <div className="bg-gradient-to-br from-blue-50 to-indigo-100">
       {/* Network Checker */}
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-8">
         <NetworkChecker />
@@ -126,7 +124,7 @@ export default function Home() {
       </div>
 
       {/* Programs Section */}
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-8 pb-20">
         <div className="mb-6">
           <h2 className="text-3xl font-bold text-gray-900 mb-2">Available Programs</h2>
           <p className="text-gray-600">Browse verified programs and purchase impact credits</p>
@@ -164,6 +162,7 @@ export default function Home() {
                   }
                   setSelectedProgram(program.id)
                 }}
+                onViewDetails={() => setViewDetailsProgram(program)}
               />
             ))}
           </div>
@@ -185,6 +184,14 @@ export default function Home() {
           onClose={() => setSelectedProgram(null)}
         />
       )}
-    </main>
+
+      {/* Program Detail Modal */}
+      {viewDetailsProgram && (
+        <ProgramDetailModal
+          program={viewDetailsProgram}
+          onClose={() => setViewDetailsProgram(null)}
+        />
+      )}
+    </div>
   )
 }

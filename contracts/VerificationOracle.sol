@@ -35,7 +35,10 @@ contract VerificationOracle is Ownable {
     event DataProviderAuthorized(address indexed provider, bool authorized);
 
     modifier onlyAuthorizedProvider() {
-        require(authorizedDataProviders[msg.sender], "Not authorized data provider");
+        require(
+            authorizedDataProviders[msg.sender] || msg.sender == owner(),
+            "Not authorized data provider or owner"
+        );
         _;
     }
 

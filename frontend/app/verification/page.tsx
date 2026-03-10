@@ -17,10 +17,38 @@ export default function VerificationPage() {
     
     try {
       const response = await fetch(`${VERIFICATION_API_URL}/api/verify/${tokenId}`)
-      const data = await response.json()
-      setVerificationStatus(data)
-    } catch (error) {
+      const result = await response.json()
+      
+      if (result.success && result.data) {
+        // Transform the API response to match the expected format
+        const data = result.data
+        const onChainVerification = data.onChainVerification || {}
+        const verificationStatus = data.verificationStatus || {}
+        
+        setVerificationStatus({
+          tokenId: data.tokenId,
+          verified: onChainVerification.verified || false,
+          attendanceRate: onChainVerification.attendanceRate 
+            ? (onChainVerification.attendanceRate / 10).toFixed(1) // Convert from integer (890 = 89.0%)
+            : '0',
+          attendanceRecorded: verificationStatus.attendanceRecorded || false,
+          parentConfirmed: verificationStatus.parentConfirmed || false,
+          auditSubmitted: verificationStatus.auditSubmitted || false,
+          onChainVerified: verificationStatus.onChainVerified || false,
+          attendance: data.attendance || [],
+          parentConfirmation: data.parentConfirmation || null,
+          audits: data.audits || [],
+        })
+      } else {
+        setVerificationStatus({
+          error: result.error || 'Failed to fetch verification status'
+        })
+      }
+    } catch (error: any) {
       console.error('Error checking verification:', error)
+      setVerificationStatus({
+        error: error.message || 'Failed to check verification status'
+      })
     }
   }
 
@@ -111,37 +139,83 @@ export default function VerificationPage() {
 
             {verificationStatus && (
               <div className="mt-4 p-4 bg-gray-50 rounded-lg">
-                <div className="flex items-center gap-4 mb-4">
-                  {verificationStatus.verified ? (
-                    <CheckCircle className="h-8 w-8 text-green-600" />
-                  ) : (
-                    <Clock className="h-8 w-8 text-yellow-600" />
-                  )}
-                  <div>
-                    <h3 className="text-lg font-semibold">
-                      Token #{verificationStatus.tokenId}
-                    </h3>
-                    <p className="text-sm text-gray-600">
-                      Status: {verificationStatus.verified ? 'Verified' : 'Pending'}
-                    </p>
+                {verificationStatus.error ? (
+                  <div className="text-red-600">
+                    <p className="font-semibold">Error:</p>
+                    <p>{verificationStatus.error}</p>
                   </div>
-                </div>
-                <div className="grid grid-cols-2 gap-4">
-                  <div>
-                    <p className="text-sm text-gray-600">Attendance Rate</p>
-                    <p className="text-2xl font-bold">{verificationStatus.attendanceRate}%</p>
-                  </div>
-                  <div>
-                    <p className="text-sm text-gray-600">Threshold</p>
-                    <p className="text-2xl font-bold">85%</p>
-                  </div>
-                </div>
-                <Link
-                  href={`/verification/dashboard?tokenId=${tokenId}`}
-                  className="mt-4 inline-block text-blue-600 hover:text-blue-700 text-sm font-medium"
-                >
-                  View Full Dashboard →
-                </Link>
+                ) : (
+                  <>
+                    <div className="flex items-center gap-4 mb-4">
+                      {verificationStatus.verified ? (
+                        <CheckCircle className="h-8 w-8 text-green-600" />
+                      ) : (
+                        <Clock className="h-8 w-8 text-yellow-600" />
+                      )}
+                      <div>
+                        <h3 className="text-lg font-semibold">
+                          Token #{verificationStatus.tokenId}
+                        </h3>
+                        <p className="text-sm text-gray-600">
+                          Status: {verificationStatus.verified ? 'Verified' : 'Pending'}
+                        </p>
+                      </div>
+                    </div>
+                    
+                    {/* Verification Layers Status */}
+                    <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-4">
+                      <div className="bg-white p-3 rounded">
+                        <p className="text-xs text-gray-600 mb-1">Attendance</p>
+                        {verificationStatus.attendanceRecorded ? (
+                          <CheckCircle className="h-5 w-5 text-green-600" />
+                        ) : (
+                          <Clock className="h-5 w-5 text-gray-400" />
+                        )}
+                      </div>
+                      <div className="bg-white p-3 rounded">
+                        <p className="text-xs text-gray-600 mb-1">Parent Confirm</p>
+                        {verificationStatus.parentConfirmed ? (
+                          <CheckCircle className="h-5 w-5 text-green-600" />
+                        ) : (
+                          <Clock className="h-5 w-5 text-gray-400" />
+                        )}
+                      </div>
+                      <div className="bg-white p-3 rounded">
+                        <p className="text-xs text-gray-600 mb-1">Audit</p>
+                        {verificationStatus.auditSubmitted ? (
+                          <CheckCircle className="h-5 w-5 text-green-600" />
+                        ) : (
+                          <Clock className="h-5 w-5 text-gray-400" />
+                        )}
+                      </div>
+                      <div className="bg-white p-3 rounded">
+                        <p className="text-xs text-gray-600 mb-1">On-Chain</p>
+                        {verificationStatus.onChainVerified ? (
+                          <CheckCircle className="h-5 w-5 text-green-600" />
+                        ) : (
+                          <Clock className="h-5 w-5 text-gray-400" />
+                        )}
+                      </div>
+                    </div>
+                    
+                    <div className="grid grid-cols-2 gap-4">
+                      <div>
+                        <p className="text-sm text-gray-600">Attendance Rate</p>
+                        <p className="text-2xl font-bold">{verificationStatus.attendanceRate}%</p>
+                      </div>
+                      <div>
+                        <p className="text-sm text-gray-600">Threshold</p>
+                        <p className="text-2xl font-bold">85%</p>
+                      </div>
+                    </div>
+                    <Link
+                      href={`/verification/dashboard?tokenId=${tokenId}`}
+                      className="mt-4 inline-block text-blue-600 hover:text-blue-700 text-sm font-medium"
+                    >
+                      View Full Dashboard →
+                    </Link>
+                  </>
+                )}
               </div>
             )}
           </div>

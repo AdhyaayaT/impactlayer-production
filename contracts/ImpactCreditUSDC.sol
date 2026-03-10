@@ -266,6 +266,54 @@ contract ImpactCreditUSDC is ERC721, Ownable, ReentrancyGuard {
     }
 
     /**
+     * @dev Purchase multiple impact credits in a single transaction
+     * Requires approval of USDC tokens for the total amount first
+     * @param tokenIds Array of token IDs to purchase
+     */
+    function batchPurchaseCredits(uint256[] calldata tokenIds) external nonReentrant {
+        require(tokenIds.length > 0, "Must purchase at least one credit");
+        require(tokenIds.length <= 100, "Cannot purchase more than 100 credits at once");
+
+        uint256 totalCost = 0;
+        uint256 firstProgramId = credits[tokenIds[0]].programId;
+        
+        // Validate all credits and calculate total cost
+        for (uint256 i = 0; i < tokenIds.length; i++) {
+            uint256 tokenId = tokenIds[i];
+            CreditInfo storage credit = credits[tokenId];
+            
+            require(credit.status == CreditStatus.Issued, "Credit not available");
+            require(credit.programId == firstProgramId, "All credits must be from same program");
+            
+            totalCost += credit.price;
+        }
+
+        Program storage program = programs[firstProgramId];
+        require(program.active, "Program not active");
+
+        // Transfer total USDC amount from purchaser to contract (escrow)
+        usdcToken.safeTransferFrom(msg.sender, address(this), totalCost);
+
+        // Process each credit purchase
+        for (uint256 i = 0; i < tokenIds.length; i++) {
+            uint256 tokenId = tokenIds[i];
+            CreditInfo storage credit = credits[tokenId];
+            address creditOwner = ownerOf(tokenId);
+            
+            credit.status = CreditStatus.Purchased;
+            credit.purchaseTime = block.timestamp;
+            credit.purchaser = msg.sender;
+            
+            program.creditsPurchased++;
+
+            // Transfer NFT to purchaser
+            _transfer(creditOwner, msg.sender, tokenId);
+
+            emit CreditPurchased(tokenId, msg.sender, credit.price);
+        }
+    }
+
+    /**
      * @dev Verify that the outcome has been achieved
      * Can only be called by authorized verifiers (oracle service)
      */

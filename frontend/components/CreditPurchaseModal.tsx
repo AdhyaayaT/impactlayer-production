@@ -281,15 +281,27 @@ export default function CreditPurchaseModal({ programId, onClose }: CreditPurcha
     setError(null)
 
     try {
-      // Purchase first credit (for now - batch purchase would be better)
-      // The contract will handle USDC transfer internally via safeTransferFrom
-      writeContract({
-        address: IMPACT_CREDIT_ADDRESS as `0x${string}`,
-        abi: ImpactCreditUSDCABI,
-        functionName: 'purchaseCredit',
-        args: [BigInt(availableCredits[0])],
-        // No value field - USDC is ERC20, not native token
-      })
+      // Use batch purchase for multiple credits, single purchase for one credit
+      if (quantity === 1) {
+        // Single credit purchase
+        writeContract({
+          address: IMPACT_CREDIT_ADDRESS as `0x${string}`,
+          abi: ImpactCreditUSDCABI,
+          functionName: 'purchaseCredit',
+          args: [BigInt(availableCredits[0])],
+          // No value field - USDC is ERC20, not native token
+        })
+      } else {
+        // Batch purchase multiple credits
+        const tokenIdsToPurchase = availableCredits.slice(0, quantity).map(id => BigInt(id))
+        writeContract({
+          address: IMPACT_CREDIT_ADDRESS as `0x${string}`,
+          abi: ImpactCreditUSDCABI,
+          functionName: 'batchPurchaseCredits',
+          args: [tokenIdsToPurchase],
+          // No value field - USDC is ERC20, not native token
+        })
+      }
     } catch (error: any) {
       setError(error.message || 'Purchase failed')
       console.error('Purchase error:', error)

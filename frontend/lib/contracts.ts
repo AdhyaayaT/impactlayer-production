@@ -70,6 +70,15 @@ export const ImpactCreditUSDCABI = [
     type: 'function',
   },
   {
+    inputs: [
+      { internalType: 'uint256[]', name: 'tokenIds', type: 'uint256[]' },
+    ],
+    name: 'batchPurchaseCredits',
+    outputs: [],
+    stateMutability: 'nonpayable',
+    type: 'function',
+  },
+  {
     inputs: [],
     name: 'getEscrowBalance',
     outputs: [{ internalType: 'uint256', name: '', type: 'uint256' }],

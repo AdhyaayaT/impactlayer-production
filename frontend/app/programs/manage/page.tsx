@@ -1,29 +1,12 @@
 'use client'
 
-import { useAccount, useReadContract, useWriteContract, useWaitForTransactionReceipt } from 'wagmi'
-import { useState, useEffect, useRef } from 'react'
+import { useAccount, useReadContract, useReadContracts, useWriteContract, useWaitForTransactionReceipt, usePublicClient } from 'wagmi'
+import { useState, useEffect, useRef, useMemo } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { ImpactCreditUSDCABI } from '../../../lib/contracts'
 import { Plus, MapPin, DollarSign, Users, CheckCircle, Clock, ExternalLink } from 'lucide-react'
 import Link from 'next/link'
 import NetworkChecker from '../../../components/NetworkChecker'
-import { defineChain } from 'viem'
-
-// Define localhost chain for public client
-const localhost = defineChain({
-  id: 31337,
-  name: 'Hardhat Local',
-  nativeCurrency: {
-    decimals: 18,
-    name: 'Ether',
-    symbol: 'ETH',
-  },
-  rpcUrls: {
-    default: {
-      http: ['http://127.0.0.1:8545'],
-    },
-  },
-})
 
 const IMPACT_CREDIT_ADDRESS = process.env.NEXT_PUBLIC_IMPACT_CREDIT_USDC_ADDRESS || ''
 const USDC_DECIMALS = 6
@@ -47,6 +30,8 @@ export default function ManageProgramsPage() {
     semesterStartDate: '',
     semesterEndDate: '',
   })
+  const [uploadedImages, setUploadedImages] = useState<string[]>([]) // Array of base64 image URLs
+  const [thumbnailIndex, setThumbnailIndex] = useState<number | null>(null)
 
   // Check if user is authorized to create programs
   const { data: isAuthorizedCreator } = useReadContract({
@@ -70,78 +55,66 @@ export default function ManageProgramsPage() {
 
   const isAuthorized = isAuthorizedCreator || (contractOwner && address?.toLowerCase() === contractOwner.toLowerCase())
 
-  // Scan for programs (since _programIdCounter is private, we scan until we hit an error)
+  // Fetch program count using Wagmi hook (cached)
+  const { data: programCount, isLoading: isLoadingCount } = useReadContract({
+    address: IMPACT_CREDIT_ADDRESS as `0x${string}`,
+    abi: ImpactCreditUSDCABI,
+    functionName: 'getProgramCount',
+    query: {
+      enabled: !!IMPACT_CREDIT_ADDRESS && isConnected,
+      staleTime: 30000, // Cache for 30 seconds
+      refetchOnMount: false, // Don't refetch on mount if cached
+    },
+  })
+
+  const count = programCount ? Number(programCount) : 0
+
+  // Create contracts array for batch reading
+  const programContracts = useMemo(() => {
+    if (!IMPACT_CREDIT_ADDRESS || count === 0) return []
+    
+    return Array.from({ length: count }, (_, i) => ({
+      address: IMPACT_CREDIT_ADDRESS as `0x${string}`,
+      abi: ImpactCreditUSDCABI,
+      functionName: 'getProgram' as const,
+      args: [BigInt(i)] as const,
+    }))
+  }, [IMPACT_CREDIT_ADDRESS, count])
+
+  // Fetch all programs in parallel using useReadContracts (batch read - much faster)
+  const { data: programResults, isLoading: isLoadingProgramsData } = useReadContracts({
+    contracts: programContracts,
+    query: {
+      enabled: !!IMPACT_CREDIT_ADDRESS && isConnected && count > 0,
+      staleTime: 30000,
+      refetchOnMount: false,
+    },
+  })
+
+  // Process program results
   useEffect(() => {
-    const fetchAllPrograms = async () => {
-      if (!IMPACT_CREDIT_ADDRESS || !isConnected) {
-        setPrograms([])
-        setIsLoadingPrograms(false)
-        return
-      }
-
-      setIsLoadingPrograms(true)
-      try {
-        const { createPublicClient, http } = await import('viem')
-        
-        const publicClient = createPublicClient({
-          chain: localhost,
-          transport: http('http://127.0.0.1:8545'),
-        })
-
-        console.log(`[ManagePrograms] Fetching program count...`)
-        
-        // First, get the total number of programs
-        const programCount = await publicClient.readContract({
-          address: IMPACT_CREDIT_ADDRESS as `0x${string}`,
-          abi: ImpactCreditUSDCABI,
-          functionName: 'getProgramCount',
-        })
-        
-        const count = Number(programCount)
-        console.log(`[ManagePrograms] Found ${count} programs, fetching details...`)
-        
-        // Fetch all programs in parallel
-        const programPromises = []
-        for (let i = 0; i < count; i++) {
-          programPromises.push(
-            publicClient.readContract({
-              address: IMPACT_CREDIT_ADDRESS as `0x${string}`,
-              abi: ImpactCreditUSDCABI,
-              functionName: 'getProgram',
-              args: [BigInt(i)],
-            }).catch((err) => {
-              console.warn(`[ManagePrograms] Error fetching program ${i}:`, err)
-              return null
-            })
-          )
-        }
-        
-        const programResults = await Promise.all(programPromises)
-        
-        // Filter valid programs
-        const validPrograms = programResults.filter((p) => 
-          p && p.name && p.name.length > 0 && p.active !== false
-        )
-        
-        console.log(`[ManagePrograms] ✅ Found ${validPrograms.length} programs`)
-        if (validPrograms.length > 0) {
-          console.log('[ManagePrograms] Programs:', validPrograms.map((p: any) => ({ 
-            id: p.id?.toString(), 
-            name: p.name 
-          })))
-        }
-        
-        setPrograms(validPrograms)
-        setIsLoadingPrograms(false)
-      } catch (error) {
-        console.error('[ManagePrograms] Error fetching programs:', error)
-        setPrograms([])
-        setIsLoadingPrograms(false)
-      }
+    if (!isConnected || !IMPACT_CREDIT_ADDRESS) {
+      setPrograms([])
+      setIsLoadingPrograms(false)
+      return
     }
 
-    fetchAllPrograms()
-  }, [IMPACT_CREDIT_ADDRESS, isConnected])
+    setIsLoadingPrograms(isLoadingCount || isLoadingProgramsData)
+
+    if (!isLoadingCount && !isLoadingProgramsData && programResults) {
+      const validPrograms = programResults
+        .map((result, i) => {
+          if (result.status === 'success' && result.result) {
+            return { programId: i, ...result.result }
+          }
+          return null
+        })
+        .filter((p) => p && p.name && p.name.length > 0 && p.active !== false)
+        .map((p) => p!)
+
+      setPrograms(validPrograms)
+    }
+  }, [isConnected, IMPACT_CREDIT_ADDRESS, isLoadingCount, isLoadingProgramsData, programResults])
 
   const { writeContract, data: hash, isPending, error: writeError } = useWriteContract()
   const { isLoading: isConfirming, isSuccess } = useWaitForTransactionReceipt({
@@ -233,11 +206,165 @@ export default function ManageProgramsPage() {
     }
   }
 
+  // Handle image upload
+  const handleImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || [])
+    if (files.length === 0) return
+
+    files.forEach((file) => {
+      if (!file.type.startsWith('image/')) {
+        alert(`${file.name} is not an image file`)
+        return
+      }
+
+      if (file.size > 5 * 1024 * 1024) { // 5MB limit
+        alert(`${file.name} is too large. Maximum size is 5MB.`)
+        return
+      }
+
+      const reader = new FileReader()
+      reader.onloadend = () => {
+        const base64String = reader.result as string
+        setUploadedImages((prev) => [...prev, base64String])
+      }
+      reader.readAsDataURL(file)
+    })
+  }
+
+  // Remove image
+  const handleRemoveImage = (index: number) => {
+    setUploadedImages((prev) => prev.filter((_, i) => i !== index))
+    if (thumbnailIndex === index) {
+      setThumbnailIndex(null)
+    } else if (thumbnailIndex !== null && thumbnailIndex > index) {
+      setThumbnailIndex(thumbnailIndex - 1)
+    }
+  }
+
+  // Upload images to backend after program creation
+  const uploadProgramImages = async (programId: number) => {
+    const VERIFICATION_SERVICE_URL = process.env.NEXT_PUBLIC_VERIFICATION_SERVICE_URL || 'http://localhost:3001'
+    
+    console.log(`[Image Upload] Starting upload for program ${programId}, ${uploadedImages.length} images`)
+    
+    if (uploadedImages.length === 0) {
+      console.log('[Image Upload] No images to upload')
+      return
+    }
+    
+    for (let i = 0; i < uploadedImages.length; i++) {
+      try {
+        console.log(`[Image Upload] Uploading image ${i + 1}/${uploadedImages.length} for program ${programId}`)
+        
+        const response = await fetch(`${VERIFICATION_SERVICE_URL}/api/programs/${programId}/images`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            imageUrl: uploadedImages[i],
+            thumbnailUrl: uploadedImages[i], // Use same image for thumbnail
+            isThumbnail: i === thumbnailIndex,
+          }),
+        })
+
+        if (!response.ok) {
+          const errorText = await response.text()
+          console.error(`[Image Upload] HTTP error ${response.status} for image ${i + 1}:`, errorText)
+          continue
+        }
+
+        const data = await response.json()
+        if (!data.success) {
+          console.error(`[Image Upload] Failed to upload image ${i + 1}:`, data.error)
+        } else {
+          console.log(`[Image Upload] ✅ Successfully uploaded image ${i + 1}:`, data.data.id)
+        }
+      } catch (error: any) {
+        console.error(`[Image Upload] Error uploading image ${i + 1}:`, error.message || error)
+      }
+    }
+    
+    console.log(`[Image Upload] Finished uploading images for program ${programId}`)
+  }
+
   useEffect(() => {
     if (isSuccess && hash && !hasRefetchedRef.current) {
       hasRefetchedRef.current = true
-      console.log('[ManagePrograms] ✅ Transaction confirmed! Refetching programs...')
+      console.log('[ManagePrograms] ✅ Transaction confirmed! Invalidating cache...')
       
+      // Get the newly created program ID (it's the last program)
+      const fetchNewProgramId = async (imagesToUpload: string[] = [], thumbnailIdx: number | null = null) => {
+        try {
+          console.log('[CreateProgram] Fetching new program ID after creation...')
+          const { createPublicClient, http } = await import('viem')
+          const publicClient = createPublicClient({
+            chain: { id: 31337, name: 'Hardhat Local' },
+            transport: http('http://127.0.0.1:8545'),
+          })
+
+          const programCount = await publicClient.readContract({
+            address: IMPACT_CREDIT_ADDRESS as `0x${string}`,
+            abi: ImpactCreditUSDCABI,
+            functionName: 'getProgramCount',
+          })
+
+          const newProgramId = Number(programCount) - 1
+          console.log(`[CreateProgram] New program ID: ${newProgramId} (total programs: ${programCount})`)
+
+          // Upload images if any (using passed parameters, not state)
+          if (imagesToUpload.length > 0) {
+            console.log(`[CreateProgram] Uploading ${imagesToUpload.length} images for program ${newProgramId}`)
+            // Upload images directly using the passed array
+            const VERIFICATION_SERVICE_URL = process.env.NEXT_PUBLIC_VERIFICATION_SERVICE_URL || 'http://localhost:3001'
+            
+            for (let i = 0; i < imagesToUpload.length; i++) {
+              try {
+                console.log(`[Image Upload] Uploading image ${i + 1}/${imagesToUpload.length} for program ${newProgramId}`)
+                
+                const response = await fetch(`${VERIFICATION_SERVICE_URL}/api/programs/${newProgramId}/images`, {
+                  method: 'POST',
+                  headers: {
+                    'Content-Type': 'application/json',
+                  },
+                  body: JSON.stringify({
+                    imageUrl: imagesToUpload[i],
+                    thumbnailUrl: imagesToUpload[i],
+                    isThumbnail: i === thumbnailIdx,
+                  }),
+                })
+
+                if (!response.ok) {
+                  const errorText = await response.text()
+                  console.error(`[Image Upload] HTTP error ${response.status} for image ${i + 1}:`, errorText)
+                  continue
+                }
+
+                const data = await response.json()
+                if (!data.success) {
+                  console.error(`[Image Upload] Failed to upload image ${i + 1}:`, data.error)
+                } else {
+                  console.log(`[Image Upload] ✅ Successfully uploaded image ${i + 1}:`, data.data.id)
+                }
+              } catch (error: any) {
+                console.error(`[Image Upload] Error uploading image ${i + 1}:`, error.message || error)
+              }
+            }
+            
+            console.log(`[Image Upload] Finished uploading images for program ${newProgramId}`)
+          } else {
+            console.log('[CreateProgram] No images to upload')
+          }
+        } catch (error: any) {
+          console.error('[CreateProgram] Error fetching new program ID:', error.message || error)
+        }
+      }
+
+      // Store images in a local variable before clearing state
+      const imagesToUpload = [...uploadedImages]
+      const thumbnailIdx = thumbnailIndex
+      
+      // Clear form and modal first
       setShowCreateModal(false)
       setFormData({
         name: '',
@@ -249,88 +376,24 @@ export default function ManageProgramsPage() {
         semesterStartDate: '',
         semesterEndDate: '',
       })
+      setUploadedImages([])
+      setThumbnailIndex(null)
       
-      // Wait for transaction to be mined, then rescan programs
-      const refetchPrograms = async () => {
-        // Wait for block to be mined and state to update
-        await new Promise(resolve => setTimeout(resolve, 2000))
-        
-        console.log('[ManagePrograms] Rescanning for programs after creation...')
-        
-        if (!IMPACT_CREDIT_ADDRESS || !isConnected) {
-          hasRefetchedRef.current = false
-          return
-        }
-
-        try {
-          const { createPublicClient, http } = await import('viem')
-          const publicClient = createPublicClient({
-            chain: localhost,
-            transport: http('http://127.0.0.1:8545'),
-          })
-
-          setIsLoadingPrograms(true)
-          const foundPrograms: any[] = []
-          
-          // First get program count to avoid unnecessary scans
-          const programCount = await publicClient.readContract({
-            address: IMPACT_CREDIT_ADDRESS as `0x${string}`,
-            abi: ImpactCreditUSDCABI,
-            functionName: 'getProgramCount',
-          })
-          
-          const count = Number(programCount)
-          
-          // Fetch programs in parallel batches for better performance
-          const BATCH_SIZE = 10
-          const batches = Math.ceil(count / BATCH_SIZE)
-          
-          for (let batch = 0; batch < batches; batch++) {
-            const batchStart = batch * BATCH_SIZE
-            const batchEnd = Math.min(batchStart + BATCH_SIZE, count)
-            
-            const batchPromises = []
-            for (let i = batchStart; i < batchEnd; i++) {
-              batchPromises.push(
-                publicClient.readContract({
-                  address: IMPACT_CREDIT_ADDRESS as `0x${string}`,
-                  abi: ImpactCreditUSDCABI,
-                  functionName: 'getProgram',
-                  args: [BigInt(i)],
-                }).then((program) => ({ programId: i, program }))
-                  .catch(() => ({ programId: i, program: null }))
-              )
-            }
-            
-            const batchResults = await Promise.all(batchPromises)
-            
-            for (const { program } of batchResults) {
-              if (program && program.name && program.name.length > 0) {
-                foundPrograms.push(program)
-              }
-            }
-          }
-          
-          const validPrograms = foundPrograms.filter((p) => p.active !== false)
-          
-          console.log(`[ManagePrograms] ✅ Rescanned and found ${validPrograms.length} programs`)
-          if (validPrograms.length > 0) {
-            console.log('[ManagePrograms] Programs:', validPrograms.map((p: any) => p.name))
-          }
-          
-          setPrograms(validPrograms)
-          setIsLoadingPrograms(false)
-          hasRefetchedRef.current = false
-        } catch (error: any) {
-          console.error('[ManagePrograms] ❌ Error rescanning programs:', error.message)
-          setIsLoadingPrograms(false)
-          hasRefetchedRef.current = false
-        }
-      }
+      // Upload images after clearing state (using stored values)
+      fetchNewProgramId(imagesToUpload, thumbnailIdx)
       
-      refetchPrograms()
+      // Invalidate React Query cache to trigger automatic refetch (much faster than manual fetch)
+      setTimeout(() => {
+        queryClient.invalidateQueries({ 
+          queryKey: ['readContract', IMPACT_CREDIT_ADDRESS, 'getProgramCount'] 
+        })
+        queryClient.invalidateQueries({ 
+          queryKey: ['readContracts', IMPACT_CREDIT_ADDRESS] 
+        })
+        hasRefetchedRef.current = false
+      }, 2000) // Wait for block to be mined
     }
-  }, [isSuccess, hash, IMPACT_CREDIT_ADDRESS, isConnected])
+  }, [isSuccess, hash, IMPACT_CREDIT_ADDRESS, isConnected, queryClient])
   
   // Reset refetch flag when hash changes (new transaction)
   useEffect(() => {
@@ -455,16 +518,76 @@ export default function ManageProgramsPage() {
 
                   <div>
                     <label className="block text-sm font-medium text-gray-700 mb-2">
-                      Description *
+                      Description * (Markdown supported)
                     </label>
                     <textarea
                       required
                       value={formData.description}
                       onChange={(e) => setFormData({ ...formData, description: e.target.value })}
-                      rows={4}
-                      className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
-                      placeholder="Describe the program and its impact goals..."
+                      rows={6}
+                      className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 font-mono text-sm"
+                      placeholder="Describe the program and its impact goals...&#10;&#10;You can use Markdown:&#10;* **Bold text**&#10;* *Italic text*&#10;* ## Headings&#10;* - Bullet points"
                     />
+                    <p className="text-xs text-gray-500 mt-1">
+                      Supports Markdown formatting: **bold**, *italic*, headings, lists, etc.
+                    </p>
+                  </div>
+
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700 mb-2">
+                      Program Images (Optional)
+                    </label>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      multiple
+                      onChange={handleImageUpload}
+                      className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
+                    />
+                    <p className="text-xs text-gray-500 mt-1">
+                      Upload multiple images. Select one as thumbnail by clicking the star icon.
+                    </p>
+
+                    {uploadedImages.length > 0 && (
+                      <div className="mt-4 grid grid-cols-3 gap-4">
+                        {uploadedImages.map((image, index) => (
+                          <div key={index} className="relative group">
+                            <img
+                              src={image}
+                              alt={`Upload ${index + 1}`}
+                              className="w-full h-32 object-cover rounded-lg border-2 border-gray-200"
+                            />
+                            <div className="absolute top-2 right-2 flex gap-1">
+                              <button
+                                type="button"
+                                onClick={() => setThumbnailIndex(index)}
+                                className={`p-1 rounded-full ${
+                                  thumbnailIndex === index
+                                    ? 'bg-yellow-400 text-yellow-900'
+                                    : 'bg-white bg-opacity-80 text-gray-600 hover:bg-opacity-100'
+                                }`}
+                                title="Set as thumbnail"
+                              >
+                                ⭐
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleRemoveImage(index)}
+                                className="p-1 rounded-full bg-red-500 text-white hover:bg-red-600"
+                                title="Remove image"
+                              >
+                                ✕
+                              </button>
+                            </div>
+                            {thumbnailIndex === index && (
+                              <div className="absolute bottom-2 left-2 bg-yellow-400 text-yellow-900 text-xs px-2 py-1 rounded">
+                                Thumbnail
+                              </div>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
                   </div>
 
                   <div>

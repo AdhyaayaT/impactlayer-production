@@ -5,16 +5,7 @@ import { useAccount, useBalance, useReadContract } from 'wagmi'
 import { formatEther, formatUnits } from 'viem'
 import { useEffect } from 'react'
 
-// Get USDC address - ensure it's available at runtime
-const getMockUSDCAddress = () => {
-  if (typeof window !== 'undefined') {
-    // Client-side: try to get from window or env
-    return (window as any).__MOCK_USDC_ADDRESS__ || process.env.NEXT_PUBLIC_MOCK_USDC_ADDRESS || ''
-  }
-  return process.env.NEXT_PUBLIC_MOCK_USDC_ADDRESS || ''
-}
-
-const MOCK_USDC_ADDRESS = getMockUSDCAddress()
+const MOCK_USDC_ADDRESS = process.env.NEXT_PUBLIC_MOCK_USDC_ADDRESS || ''
 const USDC_DECIMALS = 6
 
 // ERC20 ABI for balanceOf
@@ -37,30 +28,17 @@ export default function CustomConnectButton() {
     enabled: isConnected && !!address,
   })
 
-  // Check if USDC address is configured
-  const hasUSDCAddress = !!MOCK_USDC_ADDRESS && MOCK_USDC_ADDRESS.length > 0 && MOCK_USDC_ADDRESS.startsWith('0x')
-
   // Fetch USDC balance
-  const { data: usdcBalance, isLoading: usdcLoading, error: usdcError } = useReadContract({
-    address: hasUSDCAddress ? (MOCK_USDC_ADDRESS as `0x${string}`) : undefined,
+  const { data: usdcBalance, isLoading: usdcLoading } = useReadContract({
+    address: MOCK_USDC_ADDRESS as `0x${string}`,
     abi: ERC20_ABI,
     functionName: 'balanceOf',
     args: address ? [address] : undefined,
-    enabled: isConnected && !!address && hasUSDCAddress,
+    enabled: isConnected && !!address && !!MOCK_USDC_ADDRESS,
     query: {
       refetchInterval: 5000,
     },
   })
-
-  // Debug logging
-  useEffect(() => {
-    if (typeof window !== 'undefined' && console.log) {
-      console.log('[CustomConnectButton] MOCK_USDC_ADDRESS:', MOCK_USDC_ADDRESS)
-      console.log('[CustomConnectButton] USDC Balance:', usdcBalance)
-      console.log('[CustomConnectButton] USDC Loading:', usdcLoading)
-      console.log('[CustomConnectButton] USDC Error:', usdcError)
-    }
-  }, [usdcBalance, usdcLoading, usdcError])
 
   const formatETH = (value: bigint | undefined) => {
     if (!value) return '0.00'
@@ -79,239 +57,193 @@ export default function CustomConnectButton() {
     return num.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
   }
 
-  // Inject balance into RainbowKit's account modal
+  // Function to inject USDC balance (accessible from button click)
+  const injectUSDCBalance = () => {
+    let modal: HTMLElement | null = document.querySelector('[data-rk]')?.querySelector('[role="dialog"]') as HTMLElement
+    if (!modal) modal = document.querySelector('[role="dialog"]') as HTMLElement
+    if (!modal) return
+
+    let targetElement = modal.querySelector('.iekbcc0.ju367va.ju367v15') as HTMLElement
+    if (!targetElement) {
+      targetElement = Array.from(modal.querySelectorAll('div')).find((el) => {
+        const classes = el.className || ''
+        return classes.includes('iekbcc0') && classes.includes('ju367va') && classes.includes('ju367v15')
+      }) as HTMLElement
+    }
+    if (!targetElement) {
+      console.log('[USDC Balance] Target element not found. Searching for classes...')
+      const allDivs = Array.from(modal.querySelectorAll('div'))
+      allDivs.forEach((div, idx) => {
+        const classes = div.className || ''
+        if (classes.includes('iekbcc0') || classes.includes('ju367va') || classes.includes('ju367v15')) {
+          console.log(`[USDC Balance] Found div ${idx} with classes:`, classes, div)
+        }
+      })
+      return
+    }
+
+    let usdcSpan = targetElement.querySelector('[data-usdc-value]') as HTMLElement
+    if (!usdcSpan) {
+      usdcSpan = document.createElement('span')
+      usdcSpan.setAttribute('data-usdc-value', 'true')
+      usdcSpan.style.cssText = `
+        display: block;
+        text-align: center;
+        font-size: 14px;
+        font-weight: 600;
+        color: inherit;
+        width: 100%;
+        padding-top: 8px;
+        padding-bottom: 8px;
+        margin-top: 4px;
+        margin-bottom: 4px;
+      `
+      const usdcDisplay = usdcLoading ? '...' : formatUSDC(usdcBalance)
+      usdcSpan.textContent = `${usdcDisplay} USDC`
+      targetElement.appendChild(usdcSpan)
+      console.log('[USDC Balance] Injected USDC balance:', usdcDisplay)
+    } else {
+      const usdcDisplay = usdcLoading ? '...' : formatUSDC(usdcBalance)
+      usdcSpan.textContent = `${usdcDisplay} USDC`
+    }
+  }
+
+  // Inject USDC balance into RainbowKit's account modal
   useEffect(() => {
     if (!isConnected) return
 
-    const hasUSDC = !!MOCK_USDC_ADDRESS && MOCK_USDC_ADDRESS.length > 0 && MOCK_USDC_ADDRESS.startsWith('0x')
-    
-    if (typeof window !== 'undefined' && console.log) {
-      console.log('[CustomConnectButton] Injecting balance')
-      console.log('[CustomConnectButton] hasUSDC:', hasUSDC)
-      console.log('[CustomConnectButton] USDC Address:', MOCK_USDC_ADDRESS)
-      console.log('[CustomConnectButton] USDC Balance:', usdcBalance)
-      console.log('[CustomConnectButton] USDC Loading:', usdcLoading)
-      console.log('[CustomConnectButton] USDC Error:', usdcError)
-    }
-
-    const updateBalance = () => {
-      const balanceDiv = document.querySelector('[data-balance-injected]') as HTMLElement
-      if (!balanceDiv) {
-        if (typeof window !== 'undefined' && console.log) {
-          console.log('[CustomConnectButton] updateBalance: balance div not found')
-        }
-        return
-      }
-
-      const ethValue = balanceDiv.querySelector('[data-eth-value]')
-      const usdcValue = balanceDiv.querySelector('[data-usdc-value]')
+    const injectBalances = () => {
+      // Find RainbowKit's account modal - try multiple strategies
+      let modal: HTMLElement | null = null
       
-      if (typeof window !== 'undefined' && console.log) {
-        console.log('[CustomConnectButton] updateBalance: ethValue exists:', !!ethValue)
-        console.log('[CustomConnectButton] updateBalance: usdcValue exists:', !!usdcValue)
-        console.log('[CustomConnectButton] updateBalance: hasUSDC:', hasUSDC)
+      // Strategy 1: data-rk attribute
+      modal = document.querySelector('[data-rk]')?.querySelector('[role="dialog"]') as HTMLElement
+      
+      // Strategy 2: Look for RainbowKit portal
+      if (!modal) {
+        modal = document.querySelector('[data-rk]') as HTMLElement
       }
       
-      if (ethValue) {
-        ethValue.textContent = ethLoading ? '...' : formatETH(ethBalance?.value)
+      // Strategy 3: Look for dialog role anywhere
+      if (!modal) {
+        modal = document.querySelector('[role="dialog"]') as HTMLElement
       }
       
-      // If USDC element doesn't exist but should, add it
-      if (hasUSDC && !usdcValue) {
-        if (typeof window !== 'undefined' && console.log) {
-          console.log('[CustomConnectButton] USDC element missing, adding it to existing balance div')
-        }
-        const balancesContainer = balanceDiv.querySelector('div[style*="justify-content"]')
-        if (balancesContainer) {
-          const usdcHtml = `
-            <div style="display: flex; align-items: center; gap: 8px;">
-              <div style="width: 8px; height: 8px; background-color: #10b981; border-radius: 50%;"></div>
-              <div style="display: flex; flex-direction: column;">
-                <span style="font-size: 12px; color: #6b7280;">USDC</span>
-                <span data-usdc-value style="font-size: 14px; font-weight: 600; color: #111827;">${usdcLoading ? '...' : (usdcBalance ? formatUSDC(usdcBalance) : '0.00')}</span>
-              </div>
-            </div>`
-          balancesContainer.insertAdjacentHTML('beforeend', usdcHtml)
-          balancesContainer.setAttribute('style', balancesContainer.getAttribute('style')?.replace('flex-start', 'space-between') || '')
-        }
-      } else if (usdcValue && hasUSDC) {
-        const usdcText = usdcLoading ? '...' : formatUSDC(usdcBalance)
-        usdcValue.textContent = usdcText
-        if (typeof window !== 'undefined' && console.log) {
-          console.log('[CustomConnectButton] Updated USDC value:', usdcText)
+      // Strategy 4: Look for RainbowKit root
+      if (!modal) {
+        const rkRoot = document.querySelector('[data-rk]')
+        if (rkRoot) {
+          modal = rkRoot.querySelector('div[class*="rk"]') as HTMLElement || rkRoot as HTMLElement
         }
       }
-    }
-
-    const injectBalance = () => {
-      // Try multiple selectors to find RainbowKit's account modal
-      const modal = document.querySelector('[data-rk]')?.querySelector('[role="dialog"]') ||
-                   document.querySelector('[role="dialog"]') ||
-                   document.querySelector('[data-rk]')
       
       if (!modal) {
-        if (typeof window !== 'undefined' && console.log) {
-          console.log('[CustomConnectButton] Modal not found yet')
-        }
+        // Don't log error if modal is just not open yet
         return
       }
 
-      if (typeof window !== 'undefined' && console.log) {
-        console.log('[CustomConnectButton] Modal found:', modal)
-        console.log('[CustomConnectButton] Modal HTML:', modal.innerHTML.substring(0, 200))
+      // Try multiple selector strategies for target element
+      let targetElement = modal.querySelector('.iekbcc0.ju367va.ju367v15') as HTMLElement
+      
+      // If not found, try finding by class containing these patterns
+      if (!targetElement) {
+        targetElement = Array.from(modal.querySelectorAll('div')).find((el) => {
+          const classes = el.className || ''
+          return classes.includes('iekbcc0') && classes.includes('ju367va') && classes.includes('ju367v15')
+        }) as HTMLElement
       }
 
-      // Check if balance already injected
-      let balanceDiv = modal.querySelector('[data-balance-injected]') as HTMLElement
-      
-      if (!balanceDiv) {
-        if (typeof window !== 'undefined' && console.log) {
-          console.log('[CustomConnectButton] Balance div not found, creating new one')
-        }
-        
-        // Try multiple strategies to find the account section
-        let accountSection = null
-        
-        // Strategy 1: Look for divs with buttons (account actions)
-        accountSection = Array.from(modal.querySelectorAll('div')).find(
-          (div) => div.children.length > 0 && div.querySelector('button')
-        )
-        
-        // Strategy 2: Look for the main content area
-        if (!accountSection) {
-          accountSection = modal.querySelector('div > div > div') || modal.querySelector('div > div')
-        }
-        
-        // Strategy 3: Just use the modal itself
-        if (!accountSection) {
-          accountSection = modal
-        }
-        
-        if (typeof window !== 'undefined' && console.log) {
-          console.log('[CustomConnectButton] Account section:', accountSection)
-        }
-        
-        if (!accountSection) {
-          if (typeof window !== 'undefined' && console.log) {
-            console.log('[CustomConnectButton] Account section not found!')
-          }
-          return
-        }
-        
-        if (typeof window !== 'undefined' && console.log) {
-          console.log('[CustomConnectButton] Account section found, creating balance div')
-        }
+      // If still not found, try finding any element with these classes (partial match)
+      if (!targetElement) {
+        targetElement = modal.querySelector('[class*="iekbcc0"][class*="ju367va"][class*="ju367v15"]') as HTMLElement
+      }
 
-        // Create balance element
-        balanceDiv = document.createElement('div')
-        balanceDiv.setAttribute('data-balance-injected', 'true')
-        balanceDiv.style.cssText = `
-          padding: 12px 16px;
-          border-top: 1px solid #e5e7eb;
-          background-color: #f9fafb;
-          margin-top: 8px;
+      // Debug: log all elements with these classes
+      if (!targetElement) {
+        console.log('[USDC Balance] Target element not found. Searching for classes...')
+        const allDivs = Array.from(modal.querySelectorAll('div'))
+        allDivs.forEach((div, idx) => {
+          const classes = div.className || ''
+          if (classes.includes('iekbcc0') || classes.includes('ju367va') || classes.includes('ju367v15')) {
+            console.log(`[USDC Balance] Found div ${idx} with classes:`, classes, div)
+          }
+        })
+        return
+      }
+
+      console.log('[USDC Balance] Found target element:', targetElement)
+
+      // Check if USDC balance already injected
+      let usdcSpan = targetElement.querySelector('[data-usdc-value]') as HTMLElement
+
+      if (!usdcSpan) {
+        // Create USDC balance element
+        usdcSpan = document.createElement('span')
+        usdcSpan.setAttribute('data-usdc-value', 'true')
+        usdcSpan.style.cssText = `
+          display: block;
+          text-align: center;
+          font-size: 14px;
+          font-weight: 600;
+          color: inherit;
+          width: 100%;
+          padding-top: 8px;
+          padding-bottom: 8px;
+          margin-top: 4px;
+          margin-bottom: 4px;
         `
         
-        const hasUSDC = !!MOCK_USDC_ADDRESS && MOCK_USDC_ADDRESS.length > 0 && MOCK_USDC_ADDRESS.startsWith('0x')
+        const usdcDisplay = usdcLoading ? '...' : formatUSDC(usdcBalance)
+        usdcSpan.textContent = `${usdcDisplay} USDC`
         
-        if (typeof window !== 'undefined' && console.log) {
-          console.log('[CustomConnectButton] Creating balance div')
-          console.log('[CustomConnectButton] hasUSDC:', hasUSDC, 'address:', MOCK_USDC_ADDRESS)
-          console.log('[CustomConnectButton] USDC Balance value:', usdcBalance)
-          console.log('[CustomConnectButton] USDC Loading:', usdcLoading)
-        }
-        
-        // Always include USDC section if address is configured - show even if balance is 0 or loading
-        const usdcDisplayValue = usdcLoading ? '...' : (usdcBalance ? formatUSDC(usdcBalance) : '0.00')
-        const justifyContent = hasUSDC ? 'space-between' : 'flex-start'
-        
-        // Build HTML string - ensure USDC section is always included when hasUSDC is true
-        let balanceHtml = `
-          <div style="font-size: 12px; font-weight: 600; color: #6b7280; margin-bottom: 8px;">Balances</div>
-          <div style="display: flex; align-items: center; justify-content: ${justifyContent}; gap: 16px;">
-            <div style="display: flex; align-items: center; gap: 8px;">
-              <div style="width: 8px; height: 8px; background-color: #3b82f6; border-radius: 50%;"></div>
-              <div style="display: flex; flex-direction: column;">
-                <span style="font-size: 12px; color: #6b7280;">ETH</span>
-                <span data-eth-value style="font-size: 14px; font-weight: 600; color: #111827;">${ethLoading ? '...' : formatETH(ethBalance?.value)}</span>
-              </div>
-            </div>`
-        
-        // Always add USDC section if configured
-        if (hasUSDC) {
-          balanceHtml += `
-            <div style="display: flex; align-items: center; gap: 8px;">
-              <div style="width: 8px; height: 8px; background-color: #10b981; border-radius: 50%;"></div>
-              <div style="display: flex; flex-direction: column;">
-                <span style="font-size: 12px; color: #6b7280;">USDC</span>
-                <span data-usdc-value style="font-size: 14px; font-weight: 600; color: #111827;">${usdcDisplayValue}</span>
-              </div>
-            </div>`
-        }
-        
-        balanceHtml += `
-          </div>
-        `
-        
-        balanceDiv.innerHTML = balanceHtml
-        
-        if (typeof window !== 'undefined' && console.log) {
-          console.log('[CustomConnectButton] Balance HTML created')
-          console.log('[CustomConnectButton] hasUSDC:', hasUSDC)
-          console.log('[CustomConnectButton] USDC value:', usdcDisplayValue)
-          console.log('[CustomConnectButton] Full HTML:', balanceDiv.innerHTML)
-          console.log('[CustomConnectButton] USDC element exists:', !!balanceDiv.querySelector('[data-usdc-value]'))
-        }
-
-        // Insert at the end of the account section
-        try {
-          accountSection.appendChild(balanceDiv)
-          
-          if (typeof window !== 'undefined' && console.log) {
-            console.log('[CustomConnectButton] ✅ Balance div appended to account section')
-            console.log('[CustomConnectButton] Balance div HTML:', balanceDiv.innerHTML)
-            console.log('[CustomConnectButton] USDC element exists:', !!balanceDiv.querySelector('[data-usdc-value]'))
-            
-            // Verify it's actually in the DOM
-            const verifyDiv = document.querySelector('[data-balance-injected]')
-            console.log('[CustomConnectButton] Verified in DOM:', !!verifyDiv)
-            if (verifyDiv) {
-              const verifyUSDC = verifyDiv.querySelector('[data-usdc-value]')
-              console.log('[CustomConnectButton] Verified USDC in DOM:', !!verifyUSDC)
-              if (verifyUSDC) {
-                console.log('[CustomConnectButton] USDC value:', verifyUSDC.textContent)
-              }
-            }
-          }
-        } catch (error) {
-          if (typeof window !== 'undefined' && console.error) {
-            console.error('[CustomConnectButton] Error appending balance div:', error)
-          }
-        }
+        // Append to target element
+        targetElement.appendChild(usdcSpan)
+        console.log('[USDC Balance] Injected USDC balance:', usdcDisplay)
       } else {
-        if (typeof window !== 'undefined' && console.log) {
-          console.log('[CustomConnectButton] Balance div already exists, updating values')
-        }
-        // Update existing balance
-        updateBalance()
+        // Update existing USDC balance
+        const usdcDisplay = usdcLoading ? '...' : formatUSDC(usdcBalance)
+        usdcSpan.textContent = `${usdcDisplay} USDC`
       }
     }
 
-    // Watch for modal opening and balance updates
+    // Watch for modal opening with more aggressive detection
     const observer = new MutationObserver(() => {
-      setTimeout(injectBalance, 100)
+      // Try multiple times with delays to catch modal at different stages
+      setTimeout(injectBalances, 50)
+      setTimeout(injectBalances, 200)
+      setTimeout(injectBalances, 500)
     })
 
     observer.observe(document.body, { childList: true, subtree: true })
 
-    // Also try immediately
-    setTimeout(injectBalance, 500)
+    // Try immediately with multiple attempts
+    setTimeout(injectBalances, 100)
+    setTimeout(injectBalances, 300)
+    setTimeout(injectBalances, 800)
+    setTimeout(injectBalances, 1500)
 
     // Update balance when values change
-    updateBalance()
+    const updateInterval = setInterval(() => {
+      // Try to find modal and update balance
+      let modal: HTMLElement | null = document.querySelector('[data-rk]')?.querySelector('[role="dialog"]') as HTMLElement
+      if (!modal) {
+        modal = document.querySelector('[role="dialog"]') as HTMLElement
+      }
+      if (modal) {
+        const usdcSpan = modal.querySelector('[data-usdc-value]') as HTMLElement
+        if (usdcSpan) {
+          const usdcDisplay = usdcLoading ? '...' : formatUSDC(usdcBalance)
+          usdcSpan.textContent = `${usdcDisplay} USDC`
+        }
+      }
+    }, 1000)
 
-    return () => observer.disconnect()
-  }, [isConnected, ethBalance, usdcBalance, ethLoading, usdcLoading])
+    return () => {
+      observer.disconnect()
+      clearInterval(updateInterval)
+    }
+  }, [isConnected, usdcBalance, usdcLoading])
+
 
   return (
     <ConnectButton.Custom>
@@ -348,15 +280,22 @@ export default function CustomConnectButton() {
           )
         }
 
-        const ethDisplay = ethLoading ? '...' : formatETH(ethBalance?.value)
-        const usdcDisplay = hasUSDCAddress 
-          ? (usdcLoading ? '...' : (usdcBalance ? formatUSDC(usdcBalance) : '0.00'))
-          : null
-
         return (
-          // Button that opens account modal - wallet icon only, no balance
+          // Button that opens account modal - wallet icon only
           <button
-            onClick={openAccountModal}
+            onClick={(e) => {
+              openAccountModal()
+              // Trigger balance injection after modal opens
+              setTimeout(() => {
+                injectUSDCBalance()
+              }, 100)
+              setTimeout(() => {
+                injectUSDCBalance()
+              }, 300)
+              setTimeout(() => {
+                injectUSDCBalance()
+              }, 600)
+            }}
             type="button"
             className="flex items-center justify-center w-10 h-10 rounded-full bg-gradient-to-br from-blue-500 to-purple-500 hover:from-blue-600 hover:to-purple-600 transition-all shadow-sm"
             title={account.displayName}

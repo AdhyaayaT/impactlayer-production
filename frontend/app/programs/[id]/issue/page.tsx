@@ -59,7 +59,7 @@ export default function IssueCreditsPage() {
 
   // Generate student IDs
   const handleGenerateStudentIds = async () => {
-    if (!programId) return
+    if (programId === null || programId === undefined) return
 
     setIsGeneratingIds(true)
     try {
@@ -73,13 +73,20 @@ export default function IssueCreditsPage() {
       })
 
       if (!response.ok) {
-        throw new Error('Failed to generate student IDs')
+        const errorData = await response.json().catch(() => ({}))
+        throw new Error(errorData.error || `HTTP ${response.status}: Failed to generate student IDs`)
       }
 
-      const { studentIds } = await response.json()
+      const data = await response.json()
+      if (!data.success) {
+        throw new Error(data.error || 'Failed to generate student IDs')
+      }
+
+      const { studentIds } = data
       setStudentIds(studentIds)
       console.log('Generated student IDs:', studentIds)
     } catch (error: any) {
+      console.error('Error generating student IDs:', error)
       alert(`Failed to generate student IDs: ${error.message}`)
     } finally {
       setIsGeneratingIds(false)
