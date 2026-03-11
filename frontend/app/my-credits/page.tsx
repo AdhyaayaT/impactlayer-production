@@ -61,10 +61,10 @@ export default function MyCreditsPage() {
   const [creditsData, setCreditsData] = useState<any[]>([])
   const [isLoading, setIsLoading] = useState(true)
 
-  // For PoC, we'll need to track tokens differently
-  // In production, you'd use events or an indexer to get all tokens owned by an address
-  // Reduced range for better performance - check 0-100 tokens (can be increased if needed)
-  const MAX_TOKEN_CHECK = 100
+  // Optimized: Check tokens more efficiently with timeout and early exit
+  // Start with smaller range and expand if needed
+  const INITIAL_TOKEN_CHECK = 50
+  const MAX_TOKEN_CHECK = 200
 
   // Check which tokens are owned by the user
   useEffect(() => {
@@ -73,6 +73,8 @@ export default function MyCreditsPage() {
       return
     }
 
+    let cancelled = false
+
     const checkOwnership = async () => {
       setIsLoading(true)
       const tokens: number[] = []
@@ -80,31 +82,55 @@ export default function MyCreditsPage() {
       try {
         const publicClient = createPublicClient({
           chain: localhost,
-          transport: http('http://127.0.0.1:8545'),
+          transport: http('http://127.0.0.1:8545', {
+            timeout: 10000, // 10 second timeout
+          }),
         })
 
         const userAddress = address.toLowerCase()
         
-        // Check token IDs in parallel batches for better performance
-        // Batch size: check 10 tokens at a time in parallel
-        const BATCH_SIZE = 10
-        const batches = Math.ceil(MAX_TOKEN_CHECK / BATCH_SIZE)
+        // First, try to get program count to limit search range
+        let maxTokensToCheck = INITIAL_TOKEN_CHECK
+        try {
+          const programCount = await publicClient.readContract({
+            address: IMPACT_CREDIT_ADDRESS as `0x${string}`,
+            abi: ImpactCreditUSDCABI,
+            functionName: 'getProgramCount',
+          })
+          
+          // Estimate max tokens: assume max 1000 credits per program
+          const estimatedMaxTokens = Number(programCount) * 1000
+          maxTokensToCheck = Math.min(estimatedMaxTokens, MAX_TOKEN_CHECK)
+        } catch (e) {
+          // Fallback to initial check if program count fails
+          console.warn('[MyCredits] Could not get program count, using default range')
+        }
+        
+        // Check token IDs in larger parallel batches for better performance
+        const BATCH_SIZE = 20 // Increased batch size
+        const batches = Math.ceil(maxTokensToCheck / BATCH_SIZE)
         
         for (let batch = 0; batch < batches; batch++) {
-          const batchStart = batch * BATCH_SIZE
-          const batchEnd = Math.min(batchStart + BATCH_SIZE, MAX_TOKEN_CHECK)
+          if (cancelled) break
           
-          // Create promises for this batch
+          const batchStart = batch * BATCH_SIZE
+          const batchEnd = Math.min(batchStart + BATCH_SIZE, maxTokensToCheck)
+          
+          // Create promises for this batch with timeout
           const batchPromises = []
           for (let i = batchStart; i < batchEnd; i++) {
             batchPromises.push(
-              publicClient.readContract({
-                address: IMPACT_CREDIT_ADDRESS as `0x${string}`,
-                abi: ImpactCreditUSDCABI,
-                functionName: 'getCreditInfo',
-                args: [BigInt(i)],
-              }).then((creditInfo) => ({ tokenId: i, creditInfo }))
-                .catch(() => ({ tokenId: i, creditInfo: null }))
+              Promise.race([
+                publicClient.readContract({
+                  address: IMPACT_CREDIT_ADDRESS as `0x${string}`,
+                  abi: ImpactCreditUSDCABI,
+                  functionName: 'getCreditInfo',
+                  args: [BigInt(i)],
+                }).then((creditInfo) => ({ tokenId: i, creditInfo })),
+                new Promise((_, reject) => 
+                  setTimeout(() => reject(new Error('Timeout')), 5000)
+                )
+              ]).catch(() => ({ tokenId: i, creditInfo: null }))
             )
           }
           
@@ -112,6 +138,7 @@ export default function MyCreditsPage() {
           const batchResults = await Promise.all(batchPromises)
           
           // Process results
+          let foundInBatch = false
           for (const { tokenId, creditInfo } of batchResults) {
             if (creditInfo && creditInfo.purchaser) {
               const purchaser = (creditInfo.purchaser as string).toLowerCase()
@@ -120,24 +147,37 @@ export default function MyCreditsPage() {
               // Include if purchaser matches and status is Purchased, Verified, or Failed
               if (purchaser === userAddress && status >= CreditStatus.Purchased) {
                 tokens.push(tokenId)
+                foundInBatch = true
               }
             }
           }
           
-          // Early exit: if we found tokens and this batch had no matches, we might be done
-          // But continue checking to be thorough
+          // Early exit optimization: if we've checked many batches without finding anything,
+          // and we found tokens earlier, we might be done
+          if (batch > 5 && tokens.length > 0 && !foundInBatch) {
+            console.log(`[MyCredits] Early exit after batch ${batch}, found ${tokens.length} tokens`)
+            break
+          }
         }
         
-        setOwnedTokens(tokens)
-        setIsLoading(false)
+        if (!cancelled) {
+          setOwnedTokens(tokens)
+          setIsLoading(false)
+        }
       } catch (error) {
         console.error('[MyCredits] Error checking ownership:', error)
-        setOwnedTokens([])
-        setIsLoading(false)
+        if (!cancelled) {
+          setOwnedTokens([])
+          setIsLoading(false)
+        }
       }
     }
 
     checkOwnership()
+    
+    return () => {
+      cancelled = true
+    }
   }, [isConnected, address])
 
   // Fetch credit info for owned tokens
@@ -148,10 +188,12 @@ export default function MyCreditsPage() {
     args: [BigInt(tokenId)],
   }))
 
-  const { data: creditsInfo } = useReadContracts({
+  const { data: creditsInfo, isLoading: isLoadingCredits, error: creditsError } = useReadContracts({
     contracts: creditContracts,
     query: {
       enabled: ownedTokens.length > 0 && isConnected,
+      retry: 2,
+      retryDelay: 1000,
     },
   })
 
@@ -200,11 +242,23 @@ export default function MyCreditsPage() {
           <p className="text-gray-600">View and track your purchased impact credits</p>
         </div>
 
-        {isLoading ? (
+        {isLoading || isLoadingCredits ? (
           <div className="bg-white rounded-lg shadow p-8 text-center">
             <Clock className="h-12 w-12 text-gray-400 mx-auto mb-4 animate-spin" />
             <h2 className="text-xl font-semibold text-gray-900 mb-2">Loading Your Credits...</h2>
             <p className="text-gray-600">Scanning for your purchased impact credits</p>
+          </div>
+        ) : creditsError && creditsData.length === 0 ? (
+          <div className="bg-white rounded-lg shadow p-8 text-center">
+            <Clock className="h-12 w-12 text-red-400 mx-auto mb-4" />
+            <h2 className="text-xl font-semibold text-gray-900 mb-2">Failed to Load Credits</h2>
+            <p className="text-red-600 mb-4">Please check your connection and try again.</p>
+            <button
+              onClick={() => window.location.reload()}
+              className="px-6 py-3 bg-blue-600 text-white rounded-lg hover:bg-blue-700"
+            >
+              Retry
+            </button>
           </div>
         ) : creditsData.length === 0 ? (
           <div className="bg-white rounded-lg shadow p-8 text-center">

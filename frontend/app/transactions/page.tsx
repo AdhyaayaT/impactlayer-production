@@ -10,7 +10,8 @@ const IMPACT_CREDIT_ADDRESS = process.env.NEXT_PUBLIC_IMPACT_CREDIT_USDC_ADDRESS
 
 // Transactions to exclude from the explorer
 const EXCLUDED_TX_HASHES = [
-  '0x8e1d84b42c55789278b75eb5091f5b802d696db3366bbf64d6196262b213a42b'
+  '0x8e1d84b42c55789278b75eb5091f5b802d696db3366bbf64d6196262b213a42b',
+  '0xcdae36f46f2457b7c63e84aaffc67f0de7214e19f4a2ed597a4b18577c53f193'
 ].map(h => h.toLowerCase())
 
 // Define localhost chain
@@ -45,11 +46,12 @@ interface Transaction {
   timestamp: number
   method?: string
   contractName?: string
-  eventType?: 'payment_released' | 'credit_verified' | 'credit_failed' | 'credit_purchased' | 'usdc_transfer'
+  eventType?: 'payment_released' | 'credit_verified' | 'credit_failed' | 'credit_purchased' | 'usdc_transfer' | 'issuer_payment'
   eventData?: {
     tokenId?: string
     recipient?: string
     amount?: string
+    issuer?: string
   }
 }
 
@@ -141,8 +143,44 @@ export default function TransactionsPage() {
                         }
                       } else if (txTo === MOCK_USDC) {
                         contractName = 'MockUSDC'
-                        // USDC transfers could be escrow releases - check if from ImpactCredit contract
-                        if (tx.from.toLowerCase() === IMPACT_CREDIT_LOWER) {
+                        // Parse USDC Transfer events to detect issuer payments
+                        // Transfer(address indexed from, address indexed to, uint256 value)
+                        // Topics: [0] = event signature, [1] = from, [2] = to
+                        // Data: value (uint256)
+                        if (receipt.logs) {
+                          for (const log of receipt.logs) {
+                            if (log.address.toLowerCase() === MOCK_USDC && 
+                                log.topics && log.topics.length >= 3) {
+                              try {
+                                const from = '0x' + log.topics[1].slice(-40).toLowerCase()
+                                const to = '0x' + log.topics[2].slice(-40).toLowerCase()
+                                const dataHex = log.data.replace('0x', '')
+                                const valueHex = dataHex.length >= 64 ? dataHex.slice(-64) : undefined
+                                const value = valueHex ? BigInt('0x' + valueHex).toString() : undefined
+                                
+                                // If USDC is transferred FROM ImpactCredit contract TO an issuer
+                                if (from === IMPACT_CREDIT_LOWER && value) {
+                                  // Check if this is a payment to an issuer (not a refund to purchaser)
+                                  // We'll mark it as issuer payment
+                                  eventType = 'issuer_payment'
+                                  eventData = {
+                                    recipient: to,
+                                    amount: value,
+                                    issuer: to
+                                  }
+                                  break
+                                } else if (from === IMPACT_CREDIT_LOWER) {
+                                  // Other USDC transfers from contract (could be refunds)
+                                  eventType = 'usdc_transfer'
+                                }
+                              } catch (e) {
+                                // Parsing failed, continue
+                              }
+                            }
+                          }
+                        }
+                        // Fallback: if no event parsed but from ImpactCredit contract
+                        if (!eventType && tx.from.toLowerCase() === IMPACT_CREDIT_LOWER) {
                           eventType = 'usdc_transfer'
                         }
                       } else if (txTo === ORACLE) {
@@ -205,6 +243,9 @@ export default function TransactionsPage() {
     // Show event type if available
     if (tx.eventType === 'payment_released') {
       return '💰 Payment Released'
+    }
+    if (tx.eventType === 'issuer_payment') {
+      return '💵 Issuer Payment (USDC)'
     }
     if (tx.eventType === 'usdc_transfer' && tx.from.toLowerCase() === IMPACT_CREDIT_ADDRESS.toLowerCase()) {
       return '💸 Escrow Release (USDC)'
@@ -372,6 +413,13 @@ export default function TransactionsPage() {
                             </code>
                             <div className="text-xs text-green-600 mt-1">💰 Payment Recipient</div>
                           </div>
+                        ) : tx.eventType === 'issuer_payment' && tx.eventData?.issuer ? (
+                          <div>
+                            <code className="text-xs font-mono text-gray-600">
+                              {formatAddress(tx.eventData.issuer)}
+                            </code>
+                            <div className="text-xs text-green-600 mt-1">💵 Issuer Receiving Payment</div>
+                          </div>
                         ) : tx.to ? (
                           <div>
                             <code className="text-xs font-mono text-gray-600">
@@ -379,7 +427,9 @@ export default function TransactionsPage() {
                             </code>
                             {tx.contractName && (
                               <div className="text-xs text-blue-600 mt-1">
-                                {tx.eventType === 'payment_released' ? '💰 Escrow Release' : tx.contractName}
+                                {tx.eventType === 'payment_released' ? '💰 Escrow Release' : 
+                                 tx.eventType === 'issuer_payment' ? '💵 Issuer Payment' :
+                                 tx.contractName}
                               </div>
                             )}
                           </div>
@@ -401,6 +451,18 @@ export default function TransactionsPage() {
                                 Token #{tx.eventData.tokenId}
                               </div>
                             )}
+                          </div>
+                        ) : tx.eventType === 'issuer_payment' && tx.eventData?.amount ? (
+                          <div>
+                            <div className="font-semibold text-green-600">
+                              {parseFloat(formatUnits(BigInt(tx.eventData.amount), 6)).toLocaleString('en-US', {
+                                minimumFractionDigits: 2,
+                                maximumFractionDigits: 6
+                              })} USDC
+                            </div>
+                            <div className="text-xs text-green-600 mt-1">
+                              💵 To Issuer
+                            </div>
                           </div>
                         ) : tx.value > 0n ? (
                           `${parseFloat(formatEther(tx.value)).toLocaleString('en-US', {

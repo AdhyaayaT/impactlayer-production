@@ -82,12 +82,14 @@ export default function ManageProgramsPage() {
   }, [IMPACT_CREDIT_ADDRESS, count])
 
   // Fetch all programs in parallel using useReadContracts (batch read - much faster)
-  const { data: programResults, isLoading: isLoadingProgramsData } = useReadContracts({
+  const { data: programResults, isLoading: isLoadingProgramsData, error: programsError } = useReadContracts({
     contracts: programContracts,
     query: {
       enabled: !!IMPACT_CREDIT_ADDRESS && isConnected && count > 0,
       staleTime: 30000,
       refetchOnMount: false,
+      retry: 2, // Retry failed requests
+      retryDelay: 1000, // Wait 1 second between retries
     },
   })
 
@@ -101,11 +103,23 @@ export default function ManageProgramsPage() {
 
     setIsLoadingPrograms(isLoadingCount || isLoadingProgramsData)
 
+    // Handle errors
+    if (programsError) {
+      console.error('[ManagePrograms] Error fetching programs:', programsError)
+      setIsLoadingPrograms(false)
+      // Don't clear programs on error, keep existing data
+      return
+    }
+
     if (!isLoadingCount && !isLoadingProgramsData && programResults) {
       const validPrograms = programResults
         .map((result, i) => {
           if (result.status === 'success' && result.result) {
             return { programId: i, ...result.result }
+          }
+          // Log errors for debugging but don't fail completely
+          if (result.status === 'error') {
+            console.warn(`[ManagePrograms] Error fetching program ${i}:`, result.error)
           }
           return null
         })
@@ -113,8 +127,9 @@ export default function ManageProgramsPage() {
         .map((p) => p!)
 
       setPrograms(validPrograms)
+      setIsLoadingPrograms(false)
     }
-  }, [isConnected, IMPACT_CREDIT_ADDRESS, isLoadingCount, isLoadingProgramsData, programResults])
+  }, [isConnected, IMPACT_CREDIT_ADDRESS, isLoadingCount, isLoadingProgramsData, programResults, programsError])
 
   const { writeContract, data: hash, isPending, error: writeError } = useWriteContract()
   const { isLoading: isConfirming, isSuccess } = useWaitForTransactionReceipt({
@@ -401,6 +416,27 @@ export default function ManageProgramsPage() {
       hasRefetchedRef.current = false
     }
   }, [hash])
+
+  // Show error state if programs failed to load
+  if (programsError && programs.length === 0 && !isLoadingPrograms) {
+    return (
+      <main className="min-h-screen bg-gradient-to-br from-blue-50 to-indigo-100">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+          <NetworkChecker />
+          <div className="bg-white rounded-lg shadow-md p-8 text-center">
+            <h1 className="text-2xl font-bold text-gray-900 mb-4">Manage Programs</h1>
+            <p className="text-red-600 mb-4">Failed to load programs. Please check your connection and try again.</p>
+            <button
+              onClick={() => window.location.reload()}
+              className="px-6 py-3 bg-blue-600 text-white rounded-lg hover:bg-blue-700"
+            >
+              Retry
+            </button>
+          </div>
+        </div>
+      </main>
+    )
+  }
 
   if (!isConnected) {
     return (

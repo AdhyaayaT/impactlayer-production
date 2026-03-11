@@ -996,16 +996,30 @@ app.get('/api/verify/:tokenId', async (req, res) => {
          ORDER BY submitted_at DESC`,
         [programId]
       );
-      audits = auditResult.rows.map(row => ({
-        id: row.report_id,
-        programId: row.program_id,
-        auditData: {
-          attendanceRate: row.attendance_rate ? parseFloat(row.attendance_rate) : null,
-        },
-        findings: row.findings ? JSON.parse(row.findings) : [],
-        recommendation: row.recommendations || '',
-        submittedAt: row.submitted_at.toISOString(),
-      }));
+      audits = auditResult.rows.map(row => {
+        let parsedFindings = [];
+        if (row.findings) {
+          try {
+            parsedFindings = typeof row.findings === 'string' ? JSON.parse(row.findings) : row.findings;
+            if (!Array.isArray(parsedFindings)) {
+              parsedFindings = [];
+            }
+          } catch (e) {
+            console.warn(`[Verify] Failed to parse findings for audit ${row.report_id}:`, e.message);
+            parsedFindings = [];
+          }
+        }
+        return {
+          id: row.report_id,
+          programId: row.program_id,
+          auditData: {
+            attendanceRate: row.attendance_rate ? parseFloat(row.attendance_rate) : null,
+          },
+          findings: parsedFindings,
+          recommendation: row.recommendations || '',
+          submittedAt: row.submitted_at.toISOString(),
+        };
+      });
     }
 
     // Try to get on-chain verification status if blockchain is enabled
@@ -1238,107 +1252,154 @@ app.post('/api/verify/aggregate-and-submit/:tokenId', async (req, res) => {
     // 1. Get all attendance records for this token by studentId
     let attendance = [];
     if (studentId) {
-      const attendanceResult = await query(
-        `SELECT submission_id, student_id, program_id, date, present, notes, submitted_at 
-         FROM attendance_records 
-         WHERE student_id = $1 
-         ORDER BY date DESC, submitted_at DESC`,
-        [studentId]
-      );
+      try {
+        const attendanceResult = await query(
+          `SELECT submission_id, student_id, program_id, date, present, notes, submitted_at 
+           FROM attendance_records 
+           WHERE student_id = $1 
+           ORDER BY date DESC, submitted_at DESC`,
+          [studentId]
+        );
 
-      // Group by submission_id
-      const submissions = {};
-      attendanceResult.rows.forEach(row => {
-        if (!submissions[row.submission_id]) {
-          submissions[row.submission_id] = {
-            id: row.submission_id,
-            studentId: row.student_id,
-            programId: row.program_id,
-            records: [],
-            submittedAt: row.submitted_at.toISOString(),
-          };
-        }
-        submissions[row.submission_id].records.push({
-          date: row.date.toISOString().split('T')[0],
-          present: row.present,
-          notes: row.notes || '',
+        // Group by submission_id
+        const submissions = {};
+        attendanceResult.rows.forEach(row => {
+          if (!submissions[row.submission_id]) {
+            submissions[row.submission_id] = {
+              id: row.submission_id,
+              studentId: row.student_id,
+              programId: row.program_id,
+              records: [],
+              submittedAt: row.submitted_at ? row.submitted_at.toISOString() : new Date().toISOString(),
+            };
+          }
+          submissions[row.submission_id].records.push({
+            date: row.date ? row.date.toISOString().split('T')[0] : new Date().toISOString().split('T')[0],
+            present: Boolean(row.present),
+            notes: row.notes || '',
+          });
         });
-      });
-      attendance = Object.values(submissions);
+        attendance = Object.values(submissions);
+      } catch (e) {
+        console.error(`[Aggregation] Error fetching attendance records:`, e);
+        attendance = [];
+      }
     } else if (programId !== null) {
       // Fallback: try by programId
-      const attendanceResult = await query(
-        `SELECT submission_id, student_id, program_id, date, present, notes, submitted_at 
-         FROM attendance_records 
-         WHERE program_id = $1 
-         ORDER BY date DESC, submitted_at DESC`,
-        [programId]
-      );
+      try {
+        const attendanceResult = await query(
+          `SELECT submission_id, student_id, program_id, date, present, notes, submitted_at 
+           FROM attendance_records 
+           WHERE program_id = $1 
+           ORDER BY date DESC, submitted_at DESC`,
+          [programId]
+        );
 
-      // Group by submission_id
-      const submissions = {};
-      attendanceResult.rows.forEach(row => {
-        if (!submissions[row.submission_id]) {
-          submissions[row.submission_id] = {
-            id: row.submission_id,
-            studentId: row.student_id,
-            programId: row.program_id,
-            records: [],
-            submittedAt: row.submitted_at.toISOString(),
-          };
-        }
-        submissions[row.submission_id].records.push({
-          date: row.date.toISOString().split('T')[0],
-          present: row.present,
-          notes: row.notes || '',
+        // Group by submission_id
+        const submissions = {};
+        attendanceResult.rows.forEach(row => {
+          if (!submissions[row.submission_id]) {
+            submissions[row.submission_id] = {
+              id: row.submission_id,
+              studentId: row.student_id,
+              programId: row.program_id,
+              records: [],
+              submittedAt: row.submitted_at ? row.submitted_at.toISOString() : new Date().toISOString(),
+            };
+          }
+          submissions[row.submission_id].records.push({
+            date: row.date ? row.date.toISOString().split('T')[0] : new Date().toISOString().split('T')[0],
+            present: Boolean(row.present),
+            notes: row.notes || '',
+          });
         });
-      });
-      attendance = Object.values(submissions);
+        attendance = Object.values(submissions);
+      } catch (e) {
+        console.error(`[Aggregation] Error fetching attendance records by programId:`, e);
+        attendance = [];
+      }
     }
 
     // 2. Get parent confirmations by studentId
     let parentConfs = [];
     if (studentId) {
-      const parentResult = await query(
-        `SELECT confirmation_id, student_id, program_id, confirmed, confirmation_method, phone_number, notes, confirmed_at 
-         FROM parent_confirmations 
-         WHERE student_id = $1 
-         ORDER BY confirmed_at DESC`,
-        [studentId]
-      );
-      parentConfs = parentResult.rows.map(row => ({
-        id: row.confirmation_id,
-        studentId: row.student_id,
-        programId: row.program_id,
-        confirmed: row.confirmed,
-        notes: row.notes || '',
-        confirmedAt: row.confirmed_at.toISOString(),
-        source: row.confirmation_method || 'web',
-        parentPhone: row.phone_number || null,
-      }));
+      try {
+        const parentResult = await query(
+          `SELECT confirmation_id, student_id, program_id, confirmed, confirmation_method, phone_number, notes, confirmed_at 
+           FROM parent_confirmations 
+           WHERE student_id = $1 
+           ORDER BY confirmed_at DESC`,
+          [studentId]
+        );
+        parentConfs = parentResult.rows.map(row => ({
+          id: row.confirmation_id,
+          studentId: row.student_id,
+          programId: row.program_id,
+          confirmed: Boolean(row.confirmed),
+          notes: row.notes || '',
+          confirmedAt: row.confirmed_at ? row.confirmed_at.toISOString() : new Date().toISOString(),
+          source: row.confirmation_method || 'web',
+          parentPhone: row.phone_number || null,
+        }));
+      } catch (e) {
+        console.error(`[Aggregation] Error fetching parent confirmations:`, e);
+        parentConfs = [];
+      }
     }
 
     // 3. Get audit reports by programId (audits are program-level)
     let audits = [];
     if (programId !== null) {
-      const auditResult = await query(
-        `SELECT report_id, program_id, auditor_address, audit_date, attendance_rate, compliance_score, findings, recommendations, verified, submitted_at 
-         FROM audit_reports 
-         WHERE program_id = $1 
-         ORDER BY submitted_at DESC`,
-        [programId]
-      );
-      audits = auditResult.rows.map(row => ({
-        id: row.report_id,
-        programId: row.program_id,
-        auditorAddress: row.auditor_address,
-        auditData: {
-          attendanceRate: row.attendance_rate ? parseFloat(row.attendance_rate) : null,
-        },
-        findings: row.findings ? JSON.parse(row.findings) : [],
-        recommendation: row.recommendations || '',
-        submittedAt: row.submitted_at.toISOString(),
-      }));
+      try {
+        const auditResult = await query(
+          `SELECT report_id, program_id, auditor_address, audit_date, attendance_rate, compliance_score, findings, recommendations, verified, submitted_at 
+           FROM audit_reports 
+           WHERE program_id = $1 
+           ORDER BY submitted_at DESC`,
+          [programId]
+        );
+        audits = auditResult.rows.map(row => {
+          let parsedFindings = [];
+          if (row.findings) {
+            try {
+              parsedFindings = typeof row.findings === 'string' ? JSON.parse(row.findings) : row.findings;
+              if (!Array.isArray(parsedFindings)) {
+                parsedFindings = [];
+              }
+            } catch (e) {
+              console.warn(`[Aggregation] Failed to parse findings for audit ${row.report_id}:`, e.message);
+              parsedFindings = [];
+            }
+          }
+          
+          let attendanceRate = null;
+          if (row.attendance_rate !== null && row.attendance_rate !== undefined) {
+            try {
+              attendanceRate = parseFloat(row.attendance_rate);
+              if (isNaN(attendanceRate)) {
+                attendanceRate = null;
+              }
+            } catch (e) {
+              console.warn(`[Aggregation] Failed to parse attendance_rate for audit ${row.report_id}:`, e.message);
+            }
+          }
+          
+          return {
+            id: row.report_id,
+            programId: row.program_id,
+            auditorAddress: row.auditor_address || null,
+            auditData: {
+              attendanceRate: attendanceRate,
+            },
+            findings: parsedFindings,
+            recommendation: row.recommendations || '',
+            submittedAt: row.submitted_at ? row.submitted_at.toISOString() : new Date().toISOString(),
+          };
+        });
+      } catch (e) {
+        console.error(`[Aggregation] Error fetching audit reports:`, e);
+        audits = [];
+      }
     }
 
     // 4. Calculate attendance rate
@@ -1402,21 +1463,125 @@ app.post('/api/verify/aggregate-and-submit/:tokenId', async (req, res) => {
 
     console.log(`[Aggregation] Calculated attendance rate: ${attendanceRate}% (${attendanceRateInt})`);
     console.log(`[Aggregation] Submitting to blockchain...`);
+    console.log(`[Aggregation] Token ID: ${tokenIdNum}`);
+    console.log(`[Aggregation] Attendance Hash: ${attendanceHash}`);
+    console.log(`[Aggregation] Parent Hash: ${parentConfirmationHash}`);
+    console.log(`[Aggregation] Audit Hash: ${auditHash}`);
+    console.log(`[Aggregation] Attendance Rate Int: ${attendanceRateInt}`);
+
+    // Check if credit is already verified before submitting
+    try {
+      const existingVerification = await verificationOracle.getVerification(tokenIdNum);
+      if (existingVerification && existingVerification.verified) {
+        console.log(`[Aggregation] Credit ${tokenIdNum} is already verified`);
+        return res.status(400).json({ 
+          error: 'This credit has already been verified on-chain',
+          details: `Credit ${tokenIdNum} was verified at block timestamp ${existingVerification.timestamp}`
+        });
+      }
+    } catch (checkError) {
+      // If getVerification fails, it might mean the credit doesn't exist or hasn't been verified yet
+      // That's okay, we'll proceed with submission
+      console.log(`[Aggregation] Could not check existing verification (this is okay):`, checkError.message);
+    }
+
+    // Verify the credit exists and is in Purchased status
+    if (verificationOracle && provider) {
+      try {
+        const ImpactCreditUSDCABI = [
+          'function getCreditInfo(uint256 tokenId) external view returns (tuple(uint256 programId, string programName, string location, uint256 price, string studentId, uint8 status, uint256 purchaseTime, address purchaser, bool verified, uint256 verificationTime))',
+        ];
+        const IMPACT_CREDIT_ADDRESS = process.env.IMPACT_CREDIT_USDC_ADDRESS || 
+          '0xCf7Ed3AccA5a467e9e704C703E8D87F634fB0Fc9';
+        const impactCredit = new ethers.Contract(IMPACT_CREDIT_ADDRESS, ImpactCreditUSDCABI, provider);
+        const creditInfo = await impactCredit.getCreditInfo(tokenIdNum);
+        const creditStatus = Number(creditInfo.status);
+        
+        // Status: 0=Issued, 1=Purchased, 2=Verified, 3=Failed
+        if (creditStatus === 2) {
+          return res.status(400).json({ 
+            error: 'Credit is already verified',
+            details: `Credit ${tokenIdNum} status is Verified`
+          });
+        }
+        if (creditStatus === 3) {
+          return res.status(400).json({ 
+            error: 'Credit has already failed',
+            details: `Credit ${tokenIdNum} status is Failed`
+          });
+        }
+        if (creditStatus === 0) {
+          return res.status(400).json({ 
+            error: 'Credit has not been purchased yet',
+            details: `Credit ${tokenIdNum} status is Issued. Credits must be purchased before verification.`
+          });
+        }
+        console.log(`[Aggregation] Credit ${tokenIdNum} status: ${creditStatus} (Purchased - ready for verification)`);
+      } catch (creditCheckError) {
+        console.error(`[Aggregation] Error checking credit status:`, creditCheckError);
+        // Continue anyway - the contract will reject if credit doesn't exist
+      }
+    }
 
     // 7. Submit to blockchain
-    const tx = await verificationOracle.submitVerification(
-      BigInt(tokenIdNum),
-      attendanceHash,
-      parentConfirmationHash,
-      auditHash,
-      BigInt(attendanceRateInt)
-    );
-
-    console.log(`[Aggregation] Transaction submitted: ${tx.hash}`);
+    let tx;
+    try {
+      tx = await verificationOracle.submitVerification(
+        BigInt(tokenIdNum),
+        attendanceHash,
+        parentConfirmationHash,
+        auditHash,
+        BigInt(attendanceRateInt)
+      );
+      console.log(`[Aggregation] Transaction submitted: ${tx.hash}`);
+    } catch (txError) {
+      console.error(`[Aggregation] Transaction submission failed:`, txError);
+      console.error(`[Aggregation] Error details:`, {
+        message: txError.message,
+        reason: txError.reason,
+        code: txError.code,
+        data: txError.data
+      });
+      
+      // Check if it's already verified
+      if (txError.message && (txError.message.includes('Already verified') || txError.message.includes('already verified'))) {
+        return res.status(400).json({ 
+          error: 'This credit has already been verified on-chain',
+          details: txError.message
+        });
+      }
+      // Check if it's a revert reason
+      if (txError.reason) {
+        return res.status(400).json({ 
+          error: `Transaction failed: ${txError.reason}`,
+          details: txError.message
+        });
+      }
+      // Check for common contract errors
+      if (txError.data) {
+        return res.status(400).json({ 
+          error: 'Transaction reverted',
+          details: txError.message,
+          data: txError.data
+        });
+      }
+      throw txError; // Re-throw to be caught by outer catch
+    }
     
     // Wait for confirmation
-    const receipt = await tx.wait();
-    console.log(`[Aggregation] Transaction confirmed in block ${receipt.blockNumber}`);
+    let receipt;
+    try {
+      receipt = await tx.wait();
+      console.log(`[Aggregation] Transaction confirmed in block ${receipt.blockNumber}`);
+    } catch (waitError) {
+      console.error(`[Aggregation] Transaction wait failed:`, waitError);
+      // Transaction was submitted but confirmation failed
+      return res.status(500).json({ 
+        error: 'Transaction submitted but confirmation failed',
+        transactionHash: tx.hash,
+        details: waitError.message
+      });
+    }
 
     res.json({
       success: true,
@@ -1432,10 +1597,32 @@ app.post('/api/verify/aggregate-and-submit/:tokenId', async (req, res) => {
     });
   } catch (error) {
     console.error('[Aggregation] Error:', error);
+    console.error('[Aggregation] Error stack:', error.stack);
+    console.error('[Aggregation] Error name:', error.name);
+    console.error('[Aggregation] Error code:', error.code);
+    
+    // Provide more detailed error information
+    let errorMessage = error.message || 'Unknown error';
+    let errorDetails = {
+      message: errorMessage,
+      code: error.code || 'AGGREGATION_ERROR',
+      name: error.name || 'Error'
+    };
+    
+    // Handle specific error types
+    if (error.reason) {
+      errorDetails.reason = error.reason;
+    }
+    if (error.data) {
+      errorDetails.data = error.data;
+    }
+    if (error.transaction) {
+      errorDetails.transaction = error.transaction;
+    }
+    
     res.status(500).json({ 
       error: 'Failed to aggregate and submit verification to blockchain',
-      details: error.message,
-      code: 'AGGREGATION_ERROR'
+      details: errorDetails
     });
   }
 });

@@ -23,13 +23,16 @@ export default function IssueCreditsPage() {
   const VERIFICATION_API_URL = process.env.NEXT_PUBLIC_VERIFICATION_API_URL || 'http://localhost:3001'
 
   // Fetch program details
-  const { data: program } = useReadContract({
+  const { data: program, isLoading: isLoadingProgram, error: programError } = useReadContract({
     address: IMPACT_CREDIT_ADDRESS as `0x${string}`,
     abi: ImpactCreditUSDCABI,
     functionName: 'getProgram',
     args: programId !== null ? [BigInt(programId)] : undefined,
     query: {
       enabled: programId !== null && !!IMPACT_CREDIT_ADDRESS,
+      staleTime: 30000, // Cache for 30 seconds
+      retry: 2,
+      retryDelay: 1000,
     },
   })
 
@@ -40,14 +43,18 @@ export default function IssueCreditsPage() {
     }
   }, [program, address])
 
-  // Fetch enrolled students from blockchain
-  const { data: enrolledStudentsData } = useReadContract({
+  // Fetch enrolled students from blockchain (lazy load - only when needed)
+  const { data: enrolledStudentsData, isLoading: isLoadingEnrolledStudents } = useReadContract({
     address: IMPACT_CREDIT_ADDRESS as `0x${string}`,
     abi: ImpactCreditUSDCABI,
     functionName: 'getEnrolledStudents',
     args: programId !== null ? [BigInt(programId)] : undefined,
     query: {
-      enabled: programId !== null && !!IMPACT_CREDIT_ADDRESS,
+      enabled: programId !== null && !!IMPACT_CREDIT_ADDRESS && !!program, // Only fetch after program loads
+      staleTime: 60000, // Cache for 60 seconds (enrolled students don't change often)
+      refetchOnMount: false,
+      retry: 1, // Only retry once for enrolled students
+      retryDelay: 2000,
     },
   })
 
@@ -161,18 +168,43 @@ export default function IssueCreditsPage() {
     )
   }
 
-  if (!program) {
+  if (isLoadingProgram) {
+    return (
+      <main className="min-h-screen bg-gradient-to-br from-blue-50 to-indigo-100">
+        <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+          <div className="bg-white rounded-lg shadow p-8 text-center">
+            <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-600 mx-auto mb-4"></div>
+            <h1 className="text-2xl font-bold text-gray-900 mb-2">Loading Program...</h1>
+            <p className="text-gray-600">Fetching program details</p>
+          </div>
+        </div>
+      </main>
+    )
+  }
+
+  if (programError || !program) {
     return (
       <main className="min-h-screen bg-gradient-to-br from-blue-50 to-indigo-100">
         <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
           <div className="bg-white rounded-lg shadow p-8 text-center">
             <h1 className="text-2xl font-bold text-gray-900 mb-4">Program Not Found</h1>
-            <Link
-              href="/programs/manage"
-              className="inline-block px-6 py-3 bg-blue-600 text-white rounded-lg hover:bg-blue-700"
-            >
-              Back to Programs
-            </Link>
+            <p className="text-red-600 mb-4">
+              {programError ? 'Failed to load program. Please check your connection.' : 'Program does not exist.'}
+            </p>
+            <div className="flex gap-4 justify-center">
+              <button
+                onClick={() => window.location.reload()}
+                className="px-6 py-3 bg-blue-600 text-white rounded-lg hover:bg-blue-700"
+              >
+                Retry
+              </button>
+              <Link
+                href="/programs/manage"
+                className="px-6 py-3 bg-gray-200 text-gray-700 rounded-lg hover:bg-gray-300"
+              >
+                Back to Programs
+              </Link>
+            </div>
           </div>
         </div>
       </main>
@@ -290,22 +322,32 @@ export default function IssueCreditsPage() {
               </div>
             )}
 
-            {enrolledStudents.length > 0 && (
+            {isLoadingEnrolledStudents ? (
+              <div className="bg-blue-50 border border-blue-200 rounded-lg p-4">
+                <h3 className="font-semibold text-blue-900 mb-2">Loading Enrolled Students...</h3>
+                <div className="text-sm text-blue-700">Fetching student list...</div>
+              </div>
+            ) : enrolledStudents.length > 0 ? (
               <div className="bg-blue-50 border border-blue-200 rounded-lg p-4">
                 <h3 className="font-semibold text-blue-900 mb-2">
                   Already Enrolled Students ({enrolledStudents.length}):
                 </h3>
                 <div className="max-h-32 overflow-y-auto">
                   <div className="grid grid-cols-3 gap-2 text-sm">
-                    {enrolledStudents.map((id, idx) => (
+                    {enrolledStudents.slice(0, 30).map((id, idx) => (
                       <div key={idx} className="bg-white px-2 py-1 rounded text-gray-700 font-mono text-xs">
                         {id}
                       </div>
                     ))}
+                    {enrolledStudents.length > 30 && (
+                      <div className="col-span-3 text-xs text-blue-600 text-center py-2">
+                        ... and {enrolledStudents.length - 30} more
+                      </div>
+                    )}
                   </div>
                 </div>
               </div>
-            )}
+            ) : null}
 
             <div className="bg-blue-50 border border-blue-200 rounded-lg p-4">
               <h3 className="font-semibold text-blue-900 mb-2">Summary</h3>

@@ -6,6 +6,22 @@ import { RainbowKitProvider, getDefaultConfig } from '@rainbow-me/rainbowkit'
 import { defineChain } from 'viem'
 import WalletPersistence from '../components/WalletPersistence'
 import '@rainbow-me/rainbowkit/styles.css'
+import { useEffect } from 'react'
+
+// Suppress WalletConnect/Reown allowlist warnings for localhost development
+if (typeof window !== 'undefined') {
+  const originalError = console.error
+  console.error = (...args: any[]) => {
+    const message = args.join(' ')
+    // Filter out WalletConnect/Reown allowlist warnings for localhost
+    if (message.includes('not found on Allowlist') || 
+        message.includes('update configuration on cloud.reown.com') ||
+        message.includes('Origin') && message.includes('localhost')) {
+      return // Suppress this specific warning
+    }
+    originalError.apply(console, args)
+  }
+}
 
 // Configure Hardhat localhost chain (chainId 31337 - Hardhat default)
 const localhost = defineChain({
@@ -54,6 +70,12 @@ function getWagmiConfig() {
       projectId: projectId,
       chains: [localhost],
       ssr: true,
+      metadata: {
+        name: 'ImpactLayer',
+        description: 'Transparent, outcome-based financing for social impact',
+        url: typeof window !== 'undefined' ? window.location.origin : 'http://localhost:3000',
+        icons: [],
+      },
     })
   } else if (typeof window === 'undefined') {
     // SSR: Return a minimal config without storage
@@ -62,6 +84,12 @@ function getWagmiConfig() {
       projectId: projectId,
       chains: [localhost],
       ssr: true,
+      metadata: {
+        name: 'ImpactLayer',
+        description: 'Transparent, outcome-based financing for social impact',
+        url: 'http://localhost:3000',
+        icons: [],
+      },
     })
   } else {
     if (typeof console !== 'undefined' && console.log) {
@@ -74,6 +102,12 @@ function getWagmiConfig() {
     projectId: projectId,
     chains: [localhost],
     ssr: true,
+    metadata: {
+      name: 'ImpactLayer',
+      description: 'Transparent, outcome-based financing for social impact',
+      url: typeof window !== 'undefined' ? window.location.origin : 'http://localhost:3000',
+      icons: [],
+    },
   })
 }
 
