@@ -17,7 +17,7 @@ contract VerificationOracle is Ownable {
         bytes32 attendanceHash;      // Hash of attendance records
         bytes32 parentConfirmationHash; // Hash of parent confirmations
         bytes32 auditHash;           // Hash of audit reports
-        uint256 attendanceRate;      // Percentage (e.g., 85 = 85%)
+        uint256 attendanceRate;      // Tenths of a percent (e.g., 929 = 92.9%, 850 = 85.0%)
         uint256 timestamp;
         bool verified;
     }
@@ -25,7 +25,10 @@ contract VerificationOracle is Ownable {
     mapping(uint256 => VerificationData) public verifications;
     mapping(address => bool) public authorizedDataProviders;
     
-    uint256 public constant DEFAULT_ATTENDANCE_THRESHOLD = 85; // Default 85% minimum
+    // Attendance thresholds are stored as whole-number percentages (e.g., 85 = 85%)
+    // but attendanceRate is submitted in tenths (e.g., 850 = 85.0%, 929 = 92.9%).
+    // Always compare: attendanceRate >= threshold * 10
+    uint256 public constant DEFAULT_ATTENDANCE_THRESHOLD = 85;
 
     event VerificationSubmitted(
         uint256 indexed tokenId,
@@ -36,8 +39,8 @@ contract VerificationOracle is Ownable {
 
     modifier onlyAuthorizedProvider() {
         require(
-            authorizedDataProviders[msg.sender] || msg.sender == owner(),
-            "Not authorized data provider or owner"
+            authorizedDataProviders[msg.sender],
+            "Not authorized data provider"
         );
         _;
     }
@@ -82,8 +85,9 @@ contract VerificationOracle is Ownable {
             threshold = DEFAULT_ATTENDANCE_THRESHOLD;
         }
         
-        // Verify or fail the credit based on program-specific attendance threshold
-        if (attendanceRate >= threshold) {
+        // attendanceRate is in tenths of a percent (e.g., 929 = 92.9%)
+        // threshold is a whole-number percent (e.g., 85 = 85%) — multiply by 10 to align scales
+        if (attendanceRate >= threshold * 10) {
             impactCredit.verifyOutcome(tokenId);
         } else {
             impactCredit.markFailed(tokenId);

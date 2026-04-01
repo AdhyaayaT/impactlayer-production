@@ -48,27 +48,10 @@ contract EscrowManager is Ownable, ReentrancyGuard {
     }
 
     /**
-     * @dev Batch purchase multiple credits
+     * @dev Get escrow balance directly from the ImpactCreditUSDC contract.
+     * Batch purchasing is handled by ImpactCreditUSDC.batchPurchaseCredits() directly.
      */
-    function batchPurchaseCredits(uint256[] calldata tokenIds) external payable nonReentrant {
-        uint256 totalCost = 0;
-        
-        for (uint256 i = 0; i < tokenIds.length; i++) {
-            ImpactCreditUSDC.CreditInfo memory credit = impactCredit.getCreditInfo(tokenIds[i]);
-            require(credit.status == ImpactCreditUSDC.CreditStatus.Issued, "Credit not available");
-            totalCost += credit.price;
-        }
-
-        // Note: EscrowManager batch purchase needs to be updated for USDC
-        // This would require USDC approval and transferFrom instead of msg.value
-        // For now, this function is kept for reference but needs USDC implementation
-        
-        // USDC batch purchase would look like:
-        // usdcToken.safeTransferFrom(msg.sender, address(impactCredit), totalCost);
-        // Then call purchaseCredit for each tokenId
-        
-        emit FundsEscrowed(msg.sender, totalCost);
-
-        emit FundsEscrowed(msg.sender, totalCost);
+    function getEscrowBalance() external view returns (uint256) {
+        return impactCredit.getEscrowBalance();
     }
 }

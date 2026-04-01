@@ -6,6 +6,7 @@ import "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import "@openzeppelin/contracts/access/Ownable.sol";
 import "@openzeppelin/contracts/security/ReentrancyGuard.sol";
+import "@openzeppelin/contracts/security/Pausable.sol";
 
 /**
  * @title ImpactCreditUSDC
@@ -13,7 +14,7 @@ import "@openzeppelin/contracts/security/ReentrancyGuard.sol";
  * Uses USDC (ERC20) for payments instead of native ETH
  * Each token represents 1 child maintaining ≥85% verified school attendance for one academic term
  */
-contract ImpactCreditUSDC is ERC721, Ownable, ReentrancyGuard {
+contract ImpactCreditUSDC is ERC721, Ownable, ReentrancyGuard, Pausable {
     using SafeERC20 for IERC20;
 
     enum CreditStatus {
@@ -62,7 +63,8 @@ contract ImpactCreditUSDC is ERC721, Ownable, ReentrancyGuard {
     mapping(address => bool) public authorizedVerifiers;
     mapping(address => bool) public authorizedProgramCreators; // Who can create programs
     mapping(uint256 => uint256[]) public programCredits; // programId => tokenIds
-    mapping(uint256 => mapping(string => uint256)) public programStudentToCredit; // programId => studentId => tokenId
+    mapping(uint256 => mapping(string => uint256)) public programStudentToCredit; // programId => studentId => tokenId (NOTE: 0 is ambiguous for the first token; use programStudentHasCredit for existence checks)
+    mapping(uint256 => mapping(string => bool)) public programStudentHasCredit; // programId => studentId => has credit
     mapping(uint256 => string[]) public programEnrolledStudents; // programId => studentIds[]
 
     event CreditIssued(uint256 indexed tokenId, uint256 indexed programId, address indexed issuer);
@@ -121,6 +123,9 @@ contract ImpactCreditUSDC is ERC721, Ownable, ReentrancyGuard {
         uint256 semesterStartDate,   // Unix timestamp (0 = not set)
         uint256 semesterEndDate      // Unix timestamp (0 = not set)
     ) external onlyAuthorizedCreator returns (uint256) {
+        require(bytes(name).length > 0, "Name cannot be empty");
+        require(pricePerCredit > 0, "Price must be > 0");
+        require(totalCredits > 0, "Must have at least 1 credit");
         require(attendanceThreshold > 0 && attendanceThreshold <= 100, "Invalid threshold");
         if (semesterEndDate > 0) {
             require(semesterEndDate > semesterStartDate, "Invalid dates");
@@ -171,9 +176,9 @@ contract ImpactCreditUSDC is ERC721, Ownable, ReentrancyGuard {
             string memory studentId = studentIds[i];
             require(bytes(studentId).length > 0, "Student ID cannot be empty");
             
-            // Check if student already has a credit in this program
+            // Use boolean mapping to avoid sentinel-zero ambiguity (tokenId 0 is valid)
             require(
-                programStudentToCredit[programId][studentId] == 0,
+                !programStudentHasCredit[programId][studentId],
                 "Student already has a credit"
             );
 
@@ -192,21 +197,11 @@ contract ImpactCreditUSDC is ERC721, Ownable, ReentrancyGuard {
                 verificationTime: 0
             });
 
-            // Store mappings
+            // Store mappings (O(1) — no inner loop)
             programCredits[programId].push(tokenId);
             programStudentToCredit[programId][studentId] = tokenId;
-            
-            // Add to enrolled students list if not already present
-            bool studentExists = false;
-            for (uint256 j = 0; j < programEnrolledStudents[programId].length; j++) {
-                if (keccak256(bytes(programEnrolledStudents[programId][j])) == keccak256(bytes(studentId))) {
-                    studentExists = true;
-                    break;
-                }
-            }
-            if (!studentExists) {
-                programEnrolledStudents[programId].push(studentId);
-            }
+            programStudentHasCredit[programId][studentId] = true;
+            programEnrolledStudents[programId].push(studentId);
 
             program.creditsIssued++;
             
@@ -241,7 +236,7 @@ contract ImpactCreditUSDC is ERC721, Ownable, ReentrancyGuard {
      * @dev Purchase an impact credit using USDC
      * Requires approval of USDC tokens first
      */
-    function purchaseCredit(uint256 tokenId) external nonReentrant {
+    function purchaseCredit(uint256 tokenId) external nonReentrant whenNotPaused {
         CreditInfo storage credit = credits[tokenId];
         require(credit.status == CreditStatus.Issued, "Credit not available");
 
@@ -270,7 +265,7 @@ contract ImpactCreditUSDC is ERC721, Ownable, ReentrancyGuard {
      * Requires approval of USDC tokens for the total amount first
      * @param tokenIds Array of token IDs to purchase
      */
-    function batchPurchaseCredits(uint256[] calldata tokenIds) external nonReentrant {
+    function batchPurchaseCredits(uint256[] calldata tokenIds) external nonReentrant whenNotPaused {
         require(tokenIds.length > 0, "Must purchase at least one credit");
         require(tokenIds.length <= 100, "Cannot purchase more than 100 credits at once");
 
@@ -408,5 +403,26 @@ contract ImpactCreditUSDC is ERC721, Ownable, ReentrancyGuard {
      */
     function getEscrowBalance() external view returns (uint256) {
         return usdcToken.balanceOf(address(this));
+    }
+
+    /**
+     * @dev Get total number of credits ever issued (next tokenId to be minted)
+     */
+    function getTokenCount() external view returns (uint256) {
+        return _tokenIdCounter;
+    }
+
+    /**
+     * @dev Pause all purchases (emergency stop). Only owner.
+     */
+    function pause() external onlyOwner {
+        _pause();
+    }
+
+    /**
+     * @dev Resume purchases after a pause. Only owner.
+     */
+    function unpause() external onlyOwner {
+        _unpause();
     }
 }

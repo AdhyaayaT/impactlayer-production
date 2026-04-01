@@ -110,15 +110,22 @@ async function main() {
   // Step 6: Configure contracts
   console.log("⚙️  Step 6: Configuring contracts...");
   
-  // Authorize oracle as verifier
+  // Authorize oracle contract as the sole verifier on ImpactCreditUSDC
   const authTx = await impactCredit.setVerifier(oracleAddress, true, { gasLimit: 100000 });
   await authTx.wait();
   console.log("✅ VerificationOracle authorized as verifier");
   
-  // Authorize oracle as data provider
+  // Authorize oracle CONTRACT ADDRESS as a data provider on the oracle itself
+  // (owner is no longer an implicit provider — must be explicit)
   const providerTx = await verificationOracle.setDataProvider(oracleAddress, true, { gasLimit: 100000 });
   await providerTx.wait();
-  console.log("✅ VerificationOracle authorized as data provider");
+  console.log("✅ VerificationOracle contract authorized as data provider");
+
+  // Authorize deployer address as a data provider so the verification service can submit
+  // In production, replace this with the verification service's dedicated wallet address
+  const deployerProviderTx = await verificationOracle.setDataProvider(deployer.address, true, { gasLimit: 100000 });
+  await deployerProviderTx.wait();
+  console.log("✅ Deployer authorized as data provider (replace with service wallet in production)");
   console.log();
 
   // Step 7: Summary

@@ -29,7 +29,26 @@ try {
   const RPC_URL = process.env.RPC_URL || 'http://localhost:8545';
   const VERIFICATION_ORACLE_ADDRESS = process.env.VERIFICATION_ORACLE_ADDRESS || '';
   const PRIVATE_KEY = process.env.PRIVATE_KEY || '';
-  
+
+  if (process.env.NODE_ENV === 'production') {
+    if (!VERIFICATION_ORACLE_ADDRESS) {
+      console.error('❌ FATAL: VERIFICATION_ORACLE_ADDRESS env var is required in production');
+      process.exit(1);
+    }
+    if (!PRIVATE_KEY) {
+      console.error('❌ FATAL: PRIVATE_KEY env var is required in production');
+      process.exit(1);
+    }
+    if (!process.env.IMPACT_CREDIT_USDC_ADDRESS) {
+      console.error('❌ FATAL: IMPACT_CREDIT_USDC_ADDRESS env var is required in production');
+      process.exit(1);
+    }
+    if (!process.env.DATABASE_URL) {
+      console.error('❌ FATAL: DATABASE_URL env var is required in production');
+      process.exit(1);
+    }
+  }
+
   if (VERIFICATION_ORACLE_ADDRESS && PRIVATE_KEY) {
     provider = new ethers.JsonRpcProvider(RPC_URL);
     signer = new ethers.Wallet(PRIVATE_KEY, provider);
@@ -836,8 +855,10 @@ app.get('/api/verify/:tokenId', async (req, res) => {
           'function getCreditInfo(uint256 tokenId) external view returns (tuple(uint256 programId, string programName, string location, uint256 price, string studentId, uint8 status, uint256 purchaseTime, address purchaser, bool verified, uint256 verificationTime))',
         ];
         
-        const IMPACT_CREDIT_ADDRESS = process.env.IMPACT_CREDIT_USDC_ADDRESS || 
-          '0xCf7Ed3AccA5a467e9e704C703E8D87F634fB0Fc9';
+        const IMPACT_CREDIT_ADDRESS = process.env.IMPACT_CREDIT_USDC_ADDRESS;
+        if (!IMPACT_CREDIT_ADDRESS) {
+          return res.status(503).json({ success: false, error: 'IMPACT_CREDIT_USDC_ADDRESS not configured', data: null });
+        }
         
         const impactCredit = new ethers.Contract(
           IMPACT_CREDIT_ADDRESS,
@@ -1152,8 +1173,11 @@ async function hasOraclePermission(address) {
     }
     
     // Check if address has ADMIN role
-    const USER_ROLE_REGISTRY_ADDRESS = process.env.USER_ROLE_REGISTRY_ADDRESS || 
-      '0x9fE46736679d2D9a65F0992F2272dE9f3c7fa6e0';
+    const USER_ROLE_REGISTRY_ADDRESS = process.env.USER_ROLE_REGISTRY_ADDRESS;
+    if (!USER_ROLE_REGISTRY_ADDRESS) {
+      console.warn('[Auth] USER_ROLE_REGISTRY_ADDRESS not set; skipping role check');
+      return false;
+    }
     const UserRoleRegistryABI = [
       'function userRoles(address) external view returns (uint8)',
     ];
@@ -1236,8 +1260,8 @@ app.post('/api/verify/aggregate-and-submit/:tokenId', async (req, res) => {
         const ImpactCreditUSDCABI = [
           'function getCreditInfo(uint256 tokenId) external view returns (tuple(uint256 programId, string programName, string location, uint256 price, string studentId, uint8 status, uint256 purchaseTime, address purchaser, bool verified, uint256 verificationTime))',
         ];
-        const IMPACT_CREDIT_ADDRESS = process.env.IMPACT_CREDIT_USDC_ADDRESS || 
-          '0xCf7Ed3AccA5a467e9e704C703E8D87F634fB0Fc9';
+        const IMPACT_CREDIT_ADDRESS = process.env.IMPACT_CREDIT_USDC_ADDRESS;
+        if (!IMPACT_CREDIT_ADDRESS) throw new Error('IMPACT_CREDIT_USDC_ADDRESS env var not set');
         const impactCredit = new ethers.Contract(IMPACT_CREDIT_ADDRESS, ImpactCreditUSDCABI, provider);
         const creditInfo = await impactCredit.getCreditInfo(tokenIdNum);
         programId = Number(creditInfo.programId);
@@ -1458,10 +1482,11 @@ app.post('/api/verify/aggregate-and-submit/:tokenId', async (req, res) => {
       ? ethers.keccak256(ethers.toUtf8Bytes(JSON.stringify(auditData)))
       : ethers.ZeroHash;
 
-    // Convert attendance rate to integer (e.g., 92.9% = 929)
+    // attendanceRate is stored on-chain in tenths of a percent (929 = 92.9%).
+    // The contract compares: attendanceRate >= threshold * 10  (threshold stored as whole %)
     const attendanceRateInt = Math.round(attendanceRate * 10);
 
-    console.log(`[Aggregation] Calculated attendance rate: ${attendanceRate}% (${attendanceRateInt})`);
+    console.log(`[Aggregation] Calculated attendance rate: ${attendanceRate}% (stored as ${attendanceRateInt} tenths)`);
     console.log(`[Aggregation] Submitting to blockchain...`);
     console.log(`[Aggregation] Token ID: ${tokenIdNum}`);
     console.log(`[Aggregation] Attendance Hash: ${attendanceHash}`);
@@ -1491,8 +1516,8 @@ app.post('/api/verify/aggregate-and-submit/:tokenId', async (req, res) => {
         const ImpactCreditUSDCABI = [
           'function getCreditInfo(uint256 tokenId) external view returns (tuple(uint256 programId, string programName, string location, uint256 price, string studentId, uint8 status, uint256 purchaseTime, address purchaser, bool verified, uint256 verificationTime))',
         ];
-        const IMPACT_CREDIT_ADDRESS = process.env.IMPACT_CREDIT_USDC_ADDRESS || 
-          '0xCf7Ed3AccA5a467e9e704C703E8D87F634fB0Fc9';
+        const IMPACT_CREDIT_ADDRESS = process.env.IMPACT_CREDIT_USDC_ADDRESS;
+        if (!IMPACT_CREDIT_ADDRESS) throw new Error('IMPACT_CREDIT_USDC_ADDRESS env var not set');
         const impactCredit = new ethers.Contract(IMPACT_CREDIT_ADDRESS, ImpactCreditUSDCABI, provider);
         const creditInfo = await impactCredit.getCreditInfo(tokenIdNum);
         const creditStatus = Number(creditInfo.status);
@@ -1658,8 +1683,9 @@ app.post('/api/verify/submit-to-blockchain', async (req, res) => {
       ? ethers.keccak256(ethers.toUtf8Bytes(JSON.stringify(auditData)))
       : ethers.ZeroHash;
 
-    // Convert attendance rate to integer (e.g., 92.9% = 929)
-    const attendanceRateInt = Math.round(Number(attendanceRate) * 10); // 92.9% -> 929
+    // attendanceRate stored on-chain in tenths of a percent (929 = 92.9%)
+    // Contract compares: attendanceRate >= threshold * 10
+    const attendanceRateInt = Math.round(Number(attendanceRate) * 10);
 
     console.log(`[Blockchain] Submitting verification for token ${tokenId}:`);
     console.log(`   Attendance Rate: ${attendanceRate}% (${attendanceRateInt})`);

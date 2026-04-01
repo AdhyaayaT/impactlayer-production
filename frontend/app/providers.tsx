@@ -8,21 +8,6 @@ import WalletPersistence from '../components/WalletPersistence'
 import '@rainbow-me/rainbowkit/styles.css'
 import { useEffect } from 'react'
 
-// Suppress WalletConnect/Reown allowlist warnings for localhost development
-if (typeof window !== 'undefined') {
-  const originalError = console.error
-  console.error = (...args: any[]) => {
-    const message = args.join(' ')
-    // Filter out WalletConnect/Reown allowlist warnings for localhost
-    if (message.includes('not found on Allowlist') || 
-        message.includes('update configuration on cloud.reown.com') ||
-        message.includes('Origin') && message.includes('localhost')) {
-      return // Suppress this specific warning
-    }
-    originalError.apply(console, args)
-  }
-}
-
 // Configure Hardhat localhost chain (chainId 31337 - Hardhat default)
 const localhost = defineChain({
   id: 31337,
@@ -48,8 +33,10 @@ const localhost = defineChain({
   },
 })
 
-const projectId = process.env.NEXT_PUBLIC_WALLETCONNECT_PROJECT_ID || 
-  'a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5'
+const projectId = process.env.NEXT_PUBLIC_WALLETCONNECT_PROJECT_ID || ''
+if (!projectId && typeof window !== 'undefined') {
+  console.warn('[ImpactLayer] NEXT_PUBLIC_WALLETCONNECT_PROJECT_ID is not set. WalletConnect will be disabled.')
+}
 
 // CRITICAL: Create config as a true singleton at module level
 // This MUST be outside the component to persist across route changes

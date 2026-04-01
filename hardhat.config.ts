@@ -17,9 +17,9 @@ const config: HardhatUserConfig = {
   },
   networks: {
     hardhat: {
-      chainId: 31337, // Hardhat default chain ID
-      blockGasLimit: 30000000, // Increase gas limit to 30M (default is ~16M)
-      gas: 21000000, // Set transaction gas limit
+      chainId: 31337,
+      // blockGasLimit defaults to ~30M in recent Hardhat versions; do not set gas
+      // higher than blockGasLimit as that causes "exceeds cap" errors in tests.
     },
     localhost: {
       url: "http://127.0.0.1:8545",
